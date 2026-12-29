@@ -5308,6 +5308,1860 @@ if (typeof module !== "undefined" && module.exports) {
   };
 }
 
+/* helpers for the protocol and troubleshooting courses */
+function lwLines(text) {
+  return String(text || "").split("\n").map(l => l.trim()).filter(Boolean);
+}
+function lwCmd(text) { return lwLines(text).join(" "); }
+function lwHasAll(text, needles) {
+  const t = String(text || "");
+  return needles.filter(n => t.indexOf(n) < 0);
+}
+function lwTokens(text) {
+  return String(text || "").split(/\s+/).filter(Boolean);
+}
+function lwHasFlag(text, flag) {
+  const t = " " + String(text || "") + " ";
+  return new RegExp("(^|\\s)" + flag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\s|=|$)").test(t);
+}
+function lwOrdered(lines, seq) {
+  let i = 0;
+  for (const l of lines) {
+    if (i < seq.length && l.toUpperCase().indexOf(seq[i]) === 0) i++;
+  }
+  return i === seq.length;
+}
+/* ============================ Transfer protocols course ============================ */
+const lwPrCh1 = {
+  id: "pr-1",
+  title: "What a file transfer is actually made of",
+  summary: "You can name the control path and the data path of every protocol in the lab, say who connects to whom and on which port, and explain why a text file arrives with the wrong line endings.",
+  lessons: [
+    {
+      h: "The partner says the file is missing",
+      p: [
+        "Two questions hide in that sentence. Did the session open at all, and did the bytes arrive intact. Every protocol in this course answers them differently, and the answers are in different places: a connection log, a transfer log, a receipt.",
+        "Before any of that, you need the shape of the thing. Every file transfer protocol has a control path, where the two sides agree what to do, and a data path, where the bytes go. Sometimes they are the same connection and sometimes they are two.",
+      ],
+    },
+    {
+      h: "One connection or two",
+      bullets: [
+        "FTP opens two TCP connections: a control connection for commands and replies, and a separate data connection for every file or listing. That is why FTP breaks through firewalls in a way the others do not.",
+        "SSH and its sftp subsystem use a single TCP connection and multiplex everything inside it. There is no second port to open.",
+        "HTTPS uses a single connection: the HTTP request carries the file, and TLS wraps the whole thing.",
+        "AS2 is an HTTP POST with a MIME body. One connection, and the receipt comes back on it or on a second one the sender provides.",
+      ],
+    },
+    {
+      h: "Ports, and who dials",
+      p: [
+        "The port is not the protocol. A partner can run SFTP on 2222, and plenty do. What matters is which side initiates and which port the listener is on, because that is what a firewall rule and a connection log are made of.",
+      ],
+      bullets: [
+        "SSH and SFTP: TCP 22 by default, client to server.",
+        "FTP: TCP 21 for control, server to client in active mode, client to server in passive mode for data.",
+        "FTPS: the same as FTP, with TLS on the control connection and usually on the data connection too. Implicit FTPS historically listens on 990.",
+        "HTTPS: TCP 443. AS2: HTTP or HTTPS, so 80 or 443.",
+      ],
+    },
+    {
+      h: "Text is not text",
+      p: [
+        "A file transferred in the wrong mode is the quietest failure in this whole subject. Binary mode copies bytes exactly. Text, or ASCII, mode translates line endings between the two systems, which is correct for a script and destructive for anything else.",
+        "A PDF, a zip, a PGP-encrypted file or a fixed-width record with embedded bytes sent in text mode arrives corrupted and every log says the transfer succeeded. The file size on the far side is a different number, and that is the only evidence you get.",
+      ],
+      warn: "The rule is not \"use binary for everything\". It is: know what the file is, and set the mode deliberately on both ends. A mainframe text file may need translation; a zip never does.",
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "Which protocol uses two TCP connections for one file transfer?",
+      options: ["SFTP", "FTP", "HTTPS", "AS2"],
+      answer: 1,
+      why: "FTP has a control connection and a separate data connection per transfer. The others multiplex or use one connection.",
+    },
+    {
+      kind: "mcq",
+      prompt: "A partner runs SFTP on port 2222. What does that change about the protocol?",
+      options: ["Nothing, only the port number", "It becomes FTPS", "It requires implicit TLS", "It disables host keys"],
+      answer: 0,
+      why: "The port is a listener choice. SFTP on 2222 is still SFTP over SSH.",
+    },
+    {
+      kind: "blank",
+      prompt: "A zip file sent in the wrong transfer mode arrives corrupted. The correct mode is",
+      before: "Mode:",
+      after: ".",
+      answers: ["binary", "image"],
+      why: "Binary copies bytes exactly. Text mode translates line endings and destroys anything that is not plain text.",
+    },
+    {
+      kind: "mcq",
+      prompt: "What is the single most useful evidence that a file was corrupted by text mode?",
+      options: ["The transfer log says failed", "The received file size differs from the sent file size", "The partner's firewall log", "The DNS record"],
+      answer: 1,
+      why: "Text mode rewrites line endings, so the byte count changes. The transfer itself reports success.",
+    },
+  ],
+  tasks: [
+    {
+      id: "pr-1-1",
+      kind: "panel",
+      title: "One connection or two",
+      brief: "Four transfers. Say how many TCP connections the protocol needs for the file itself, and which side opens the data path.",
+      panel: [
+        { key: "sftp", label: "SFTP, one file, uploaded by the partner", type: "select", options: ["Two: control then data, opened by the server", "One: everything inside a single SSH connection", "One: the file is the HTTP body", "Two: one for the file, one for the receipt"] },
+        { key: "ftp", label: "Plain FTP, one file, downloaded by us in active mode", type: "select", options: ["One: everything inside a single TCP connection", "Two: control to port 21, then the server opens the data connection to us", "Two: control to port 21, then we open the data connection", "Three: control, data and a receipt"] },
+        { key: "https", label: "HTTPS upload of one file", type: "select", options: ["One connection, the file is the request body", "Two: TLS then a data channel", "Two: control and data", "One connection per megabyte"] },
+        { key: "as2", label: "AS2, one document, synchronous receipt", type: "select", options: ["One HTTP POST, the receipt is the response body", "Two connections, the receipt is a separate POST", "Two: control and data", "One SSH connection"] },
+      ],
+      hints: [
+        "FTP is the only one here with a separate data connection.",
+        "A synchronous MDN comes back on the same HTTP connection.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.sftp !== "One: everything inside a single SSH connection") errs.push("SFTP multiplexes everything over one SSH connection.");
+        if (p.ftp !== "Two: control to port 21, then the server opens the data connection to us") errs.push("Active mode means the server opens the data connection back to the client.");
+        if (p.https !== "One connection, the file is the request body") errs.push("HTTPS sends the file as the request body on one connection.");
+        if (p.as2 !== "One HTTP POST, the receipt is the response body") errs.push("A synchronous MDN is the HTTP response to the POST.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+    {
+      id: "pr-1-2",
+      kind: "panel",
+      title: "Text or binary",
+      brief: "Four files. Pick the transfer mode and say what happens if you get it wrong.",
+      panel: [
+        { key: "zip", label: "A zip archive of invoices", type: "select", options: ["Select one", "Binary: text mode corrupts it", "Text: it is a document", "Either, it makes no difference", "Text, because it is on Windows"] },
+        { key: "csv", label: "A CSV read by a Linux process on both sides", type: "select", options: ["Select one", "Binary is safe: both ends use the same line ending", "Text, because it is a text file", "Either, CSV is plain text", "Text only if the partner asks"] },
+        { key: "pgp", label: "A PGP-encrypted file", type: "select", options: ["Select one", "Binary: it is ciphertext", "Text: it is ASCII-armoured", "Either", "Text, PGP requires it"] },
+        { key: "mainframe", label: "A fixed-width text file from a mainframe that the receiving system expects with its own line endings", type: "select", options: ["Select one", "Text mode, and verify the record layout afterwards", "Binary, always", "Either, the receiver adapts", "Text only for files under 1 MB"] },
+      ],
+      hints: [
+        "Ciphertext is bytes. It is never text, whatever the file name says.",
+        "Line endings only need translating when the two systems disagree.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.zip !== "Binary: text mode corrupts it") errs.push("A zip is bytes. Text mode corrupts it.");
+        if (p.csv !== "Binary is safe: both ends use the same line ending") errs.push("With the same line endings on both sides there is nothing to translate, so binary is the safe choice.");
+        if (p.pgp !== "Binary: it is ciphertext") errs.push("A PGP file is ciphertext, even when it is ASCII-armoured for transport.");
+        if (p.mainframe !== "Text mode, and verify the record layout afterwards") errs.push("A mainframe text file is the case text mode exists for, and it still has to be verified.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+    {
+      id: "pr-1-3",
+      kind: "panel",
+      title: "Port and direction",
+      brief: "Four firewall requests. Give the port and who initiates, in the terms a network team will ask for.",
+      panel: [
+        { key: "sftp", label: "Partner pushes to our SFTP server", type: "select", options: ["Select one", "TCP 22, partner to us", "TCP 21 and a range, us to partner", "TCP 443, us to partner", "TCP 990, partner to us"] },
+        { key: "ftpact", label: "We pull from a partner's FTP server in active mode", type: "select", options: ["Select one", "TCP 21 outbound, and the partner connects back to a port on our side", "TCP 22 outbound only", "TCP 443 outbound only", "TCP 21 outbound only"] },
+        { key: "ftppasv", label: "We pull from a partner's FTP server in passive mode", type: "select", options: ["Select one", "TCP 21 outbound, plus the partner's passive data port range outbound", "TCP 21 outbound only", "TCP 22 outbound", "TCP 21 inbound"] },
+        { key: "as2", label: "Partner sends us AS2 over HTTPS", type: "select", options: ["Select one", "TCP 443, partner to us", "TCP 22, partner to us", "TCP 443, us to partner", "TCP 80, us to partner"] },
+      ],
+      hints: [
+        "Active FTP is the one where the server dials back to the client.",
+        "Passive FTP moves the data port to the server side, which is why the range matters.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.sftp !== "TCP 22, partner to us") errs.push("SFTP is inbound TCP 22 from the partner.");
+        if (p.ftpact !== "TCP 21 outbound, and the partner connects back to a port on our side") errs.push("Active mode: we dial 21, the server dials back to us.");
+        if (p.ftppasv !== "TCP 21 outbound, plus the partner's passive data port range outbound") errs.push("Passive mode: both connections are ours, so the data range must be open outbound.");
+        if (p.as2 !== "TCP 443, partner to us") errs.push("AS2 over HTTPS arrives inbound on 443.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+  ],
+};
+const lwPrCh2 = {
+  id: "pr-2",
+  title: "SSH and SFTP",
+  summary: "You can explain what SFTP actually is, test a connection with ssh and sftp, and tell a host key problem from a user key problem.",
+  lessons: [
+    {
+      h: "SFTP is not FTP with an S",
+      p: [
+        "SFTP is a file transfer subsystem that runs inside an SSH connection. The OpenSSH manual describes sftp as an interactive file transfer program, similar to ftp, which performs all operations over an encrypted ssh transport. It is not FTP over TLS, it does not have FTP's reply codes, and it does not open a second connection.",
+        "That matters in an interview and on a call. A partner who says \"we use SFTP on port 21\" is telling you they have misunderstood their own configuration, and a firewall rule built on that sentence will not work.",
+      ],
+    },
+    {
+      h: "Three layers, three failures",
+      bullets: [
+        "Transport layer: the two sides agree a key exchange, a host key algorithm, a cipher and a MAC. A failure here looks like a handshake that dies before authentication, and the message names the negotiation.",
+        "User authentication: password, public key, keyboard-interactive, or whatever the server offers. A failure here is after the host key is accepted, and the server says permission denied.",
+        "Connection layer: channels and subsystems. This is where the sftp subsystem is requested, and where a server that forbids subsystems refuses you even though the login worked.",
+      ],
+    },
+    {
+      h: "Two different keys",
+      p: [
+        "A host key proves the server is the server. A user key proves you are you. They live in different files, they fail with different messages, and confusing them wastes an hour.",
+      ],
+      bullets: [
+        "Host keys: the server's identity. The client remembers them in known_hosts and refuses to continue if one changes.",
+        "User keys: your identity. The public half goes into the server's authorized_keys for the account you log in as.",
+        "A passphrase on a user key protects the private key at rest. Automation cannot type a passphrase, which is why service keys are usually passphrase-free and protected by file permissions instead.",
+      ],
+    },
+    {
+      h: "The commands that answer the question",
+      p: [
+        "The client is verbose on demand, and the verbosity levels mean different things: -v for the basics, -vv for more, -vvv for everything including the key exchange. Reading -vvv is a skill, and the first line that says a negotiation failed is the answer.",
+        "For scripts, sftp takes a batch file with -b, and its port flag is -P, capital, while ssh uses -p, lower case. That single difference has cost people whole afternoons.",
+      ],
+      code: {
+        lang: "text",
+        text: `ssh -vvv partner@partner.example.com
+sftp -b commands.txt -P 2222 partner@partner.example.com
+ssh-keygen -lf ~/.ssh/id_ed25519.pub
+ssh-keygen -R partner.example.com`,
+      },
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "What is SFTP?",
+      options: ["FTP with TLS", "A file transfer subsystem running inside an SSH connection", "A separate daemon on port 21", "An HTTP upload method"],
+      answer: 1,
+      why: "SFTP runs over the SSH transport as a subsystem. It is not FTP and it does not use port 21.",
+    },
+    {
+      kind: "mcq",
+      prompt: "Which port flag is correct for sftp?",
+      options: ["-p", "-P", "--port", "-o port"],
+      answer: 1,
+      why: "sftp uses -P for the port; ssh uses -p. Mixing them is a classic mistake.",
+    },
+    {
+      kind: "blank",
+      prompt: "The file that stores the server identities a client has accepted is",
+      before: "File:",
+      after: ".",
+      answers: ["known_hosts", "~/.ssh/known_hosts"],
+      why: "known_hosts holds the host keys. A changed key there is a hard stop, not a warning.",
+    },
+    {
+      kind: "mcq",
+      prompt: "A login fails with permission denied after the host key was accepted. Which layer failed?",
+      options: ["Transport", "User authentication", "Connection", "DNS"],
+      answer: 1,
+      why: "The host key is transport layer. Permission denied comes after it, at authentication.",
+    },
+  ],
+  tasks: [
+    {
+      id: "pr-2-1",
+      kind: "cmd",
+      title: "Get the handshake detail",
+      brief: `A partner's SFTP server refuses our connection and the client only says "Connection closed". You need the full handshake and key exchange detail for the incident note.
+
+Write the ssh command that produces it, connecting as user partner to partner.example.com. One command, one line.`,
+      starter: `ssh partner@partner.example.com`,
+      hints: [
+        "Verbosity increases with repeated -v.",
+        "The highest level includes the key exchange detail.",
+      ],
+      check: (e) => {
+        const t = lwCmd(e.text), errs = [];
+        if (!/^ssh\s/.test(t)) errs.push("The command must start with ssh.");
+        if (!/-vvv\b/.test(t)) errs.push("Use -vvv for the full key exchange detail. -v alone stops short.");
+        if (t.indexOf("partner@partner.example.com") < 0) errs.push("Connect as partner@partner.example.com.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "ssh -vvv partner@partner.example.com, which prints the negotiation and the first line that fails." };
+      },
+      solution: "ssh -vvv partner@partner.example.com",
+    },
+    {
+      id: "pr-2-2",
+      kind: "cmd",
+      title: "Run a batch against a non-standard port",
+      brief: `The nightly job must upload without a person at the keyboard. The server listens on port 2222 and the commands are already in commands.txt.
+
+Write the sftp command that runs that batch file, as user partner, against partner.example.com.`,
+      note: "sftp takes -b for a batch file and -P for the port. ssh takes -p. They are not the same flag.",
+      hints: [
+        "The batch flag is -b, followed by the file.",
+        "The port flag for sftp is upper case.",
+      ],
+      check: (e) => {
+        const t = lwCmd(e.text), errs = [];
+        if (!/^sftp\s/.test(t)) errs.push("The command must start with sftp.");
+        if (!/-b\s+commands\.txt/.test(t)) errs.push("Pass the batch file with -b commands.txt.");
+        if (!/-P\s*2222\b/.test(t)) errs.push("Set the port with -P 2222. Lower case -p is ssh's flag, not sftp's.");
+        if (t.indexOf("partner@partner.example.com") < 0) errs.push("Connect as partner@partner.example.com.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "The batch runs unattended on the port the server actually listens on." };
+      },
+      solution: "sftp -b commands.txt -P 2222 partner@partner.example.com",
+    },
+    {
+      id: "pr-2-3",
+      kind: "cmd",
+      title: "Prove which key the server holds",
+      brief: `The partner has sent you a fingerprint and asked you to confirm it matches the key you have. You have their public key file at partner_id_ed25519.pub.
+
+Write the command that prints its fingerprint so you can compare.`,
+      hints: [
+        "ssh-keygen -l lists the fingerprint of a key file.",
+        "Add -f to name the file.",
+      ],
+      check: (e) => {
+        const t = lwCmd(e.text), errs = [];
+        if (!/^ssh-keygen\s/.test(t)) errs.push("Use ssh-keygen.");
+        if (!/-l/.test(t)) errs.push("Use -l to print the fingerprint.");
+        if (!/-f\s*partner_id_ed25519\.pub/.test(t) && t.indexOf("partner_id_ed25519.pub") < 0) errs.push("Point it at partner_id_ed25519.pub with -f.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "The fingerprint line prints the bit length, the hash and the comment, which is what you compare with the partner's value." };
+      },
+      solution: "ssh-keygen -lf partner_id_ed25519.pub",
+    },
+    {
+      id: "pr-2-4",
+      kind: "panel",
+      title: "Host key or user key",
+      brief: "Four messages. Say which key is at fault and what you check first.",
+      panel: [
+        { key: "a", label: "\"Host key verification failed\"", type: "select", options: ["The server's host key changed or is unknown", "Our private key is wrong", "The password expired", "The sftp subsystem is disabled"] },
+        { key: "b", label: "\"Permission denied (publickey)\" after the host key was accepted", type: "select", options: ["The server's host key is wrong", "Our user key is not accepted for that account", "The port is closed", "The cipher is unsupported"] },
+        { key: "c", label: "\"Subsystem request failed\" after a successful login", type: "select", options: ["The server does not allow the sftp subsystem", "The host key changed", "The user key has a passphrase", "The data connection failed"] },
+        { key: "d", label: "The key works by hand but not from cron", type: "select", options: ["The automation is running as a different user or cannot read the key file", "The host key changed", "The server rebooted", "The fingerprint is wrong"] },
+      ],
+      hints: [
+        "Host key failures happen before authentication. User key failures happen after.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "The server's host key changed or is unknown") errs.push("Host key verification is about the server's identity.");
+        if (p.b !== "Our user key is not accepted for that account") errs.push("Permission denied after the host key is a user key problem.");
+        if (p.c !== "The server does not allow the sftp subsystem") errs.push("A subsystem request failure is the connection layer, not authentication.");
+        if (p.d !== "The automation is running as a different user or cannot read the key file") errs.push("Working by hand and failing from cron is almost always the user or the file permissions.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+  ],
+};
+const lwPrCh3 = {
+  id: "pr-3",
+  title: "FTP and FTPS",
+  summary: "You can read an FTP conversation, explain active and passive mode, and take an FTP server from plaintext to TLS with the documented commands.",
+  lessons: [
+    {
+      h: "Two connections and a conversation",
+      p: [
+        "FTP is defined in RFC 959 and it is a conversation, not an API call. The client connects to the control port, the server greets it with a 220, the client logs in and gets a 230, and then each file transfer is negotiated with commands and three-digit replies.",
+        "The data goes on a second connection. That single design decision is behind almost every FTP firewall problem in existence.",
+      ],
+      bullets: [
+        "220: the server is ready for a new user.",
+        "331: a password is required. 230: logged in.",
+        "530: not logged in, which is what an expired or wrong account gets.",
+        "425: the server could not open the data connection. 426: the connection was closed and the transfer aborted.",
+        "550: the requested file action was not taken, which covers no such file and no permission alike.",
+      ],
+    },
+    {
+      h: "Active and passive",
+      p: [
+        "In active mode the client tells the server where to connect back to, and the server opens the data connection to the client. In passive mode the server opens a port and tells the client where to connect. The client is always the one that dials the control connection; only the data connection changes hands.",
+        "Active mode fails whenever the client is behind NAT or a firewall that does not expect an inbound connection. Passive mode fails when the firewall does not allow the server's passive port range outbound. Both failures look like a hung transfer or a 425, and the fix is a firewall rule, not a client setting.",
+      ],
+      code: {
+        lang: "text",
+        text: `220 partner.example.com FTP server ready.
+USER payroll
+331 Password required.
+PASS ********
+230 Logged in.
+PASV
+227 Entering Passive Mode (203,0,113,9,195,44).
+STOR payroll.dat
+150 Opening data connection.
+226 Transfer complete.`,
+      },
+    },
+    {
+      h: "FTPS is FTP with TLS, in two flavours",
+      p: [
+        "Explicit FTPS starts as plain FTP on port 21 and upgrades the control connection with AUTH TLS. RFC 4217 defines the sequence, and the server answers AUTH TLS with 234. The client then sets the protection buffer size with PBSZ 0 and asks for the data connection to be protected with PROT P. PROT C would leave the data in clear.",
+        "Implicit FTPS is the older style: TLS from the first byte, historically on port 990. The names are the confusing part, so hold on to the mechanics: explicit negotiates TLS after connecting to the normal port, implicit assumes it immediately on a different port.",
+      ],
+      warn: "AUTH TLS protects the control connection only. Without PROT P the files still cross the network in clear, which is exactly the audit finding nobody wants to receive.",
+    },
+    {
+      h: "Testing it without a file",
+      p: [
+        "openssl s_client can start a TLS session inside an FTP connection with -starttls ftp, which is how you prove whether the server offers AUTH TLS at all and which certificate it presents. That single command answers \"is FTPS enabled here\" without touching a client configuration.",
+      ],
+      code: {
+        lang: "text",
+        text: `openssl s_client -connect partner.example.com:21 -starttls ftp -showcerts`,
+      },
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "In passive mode, who opens the data connection?",
+      options: ["The server, back to the client", "The client, to a port the server named", "Neither, the data shares the control connection", "A third host"],
+      answer: 1,
+      why: "PASV makes the server listen and the client connect. Active mode is the other way round.",
+    },
+    {
+      kind: "mcq",
+      prompt: "What does the server reply to AUTH TLS when it accepts the upgrade?",
+      options: ["220", "230", "234", "331"],
+      answer: 2,
+      why: "234 is the documented reply to AUTH TLS in RFC 4217.",
+    },
+    {
+      kind: "blank",
+      prompt: "The command that asks for the data connection to be protected is PROT",
+      before: "PROT",
+      after: "",
+      answers: ["p", "private"],
+      why: "PROT P protects the data connection. PROT C leaves it in clear.",
+    },
+    {
+      kind: "mcq",
+      prompt: "A transfer hangs after the file command and the log shows 425. What is the first thing to check?",
+      options: ["The password", "The data connection path: passive port range or active callback", "The certificate expiry", "The file name"],
+      answer: 1,
+      why: "425 is the server failing to open the data connection. That is the data path, not authentication.",
+    },
+  ],
+  tasks: [
+    {
+      id: "pr-3-1",
+      kind: "cmd",
+      title: "Prove the server offers FTPS",
+      brief: `A partner says their FTP server supports FTPS. Before you change any client configuration, prove it from the outside and capture the certificate they present.
+
+Write the openssl command that connects to partner.example.com on the FTP control port, upgrades with STARTTLS, and shows the certificate chain.`,
+      starter: `openssl s_client -connect partner.example.com:21`,
+      hints: [
+        "The upgrade keyword is -starttls, and the protocol keyword is ftp.",
+        "-showcerts prints the chain rather than only the leaf.",
+      ],
+      check: (e) => {
+        const t = lwCmd(e.text), errs = [];
+        if (!/^openssl\s+s_client\b/.test(t)) errs.push("Use openssl s_client.");
+        if (!/-connect\s+partner\.example\.com:21/.test(t)) errs.push("Connect to partner.example.com:21.");
+        if (!/-starttls\s+ftp\b/.test(t)) errs.push("Add -starttls ftp. Without it you speak TLS at a server that expects FTP.");
+        if (!/-showcerts/.test(t)) errs.push("Add -showcerts so the whole chain is printed.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "If the server answers, AUTH TLS is offered; the printed chain is what you check against the partner's certificate." };
+      },
+      solution: "openssl s_client -connect partner.example.com:21 -starttls ftp -showcerts",
+    },
+    {
+      id: "pr-3-2",
+      kind: "cmd",
+      title: "Write the upgrade sequence",
+      brief: `You are testing explicit FTPS by hand against partner.example.com on port 21 and you already have the FTP prompt after a successful login.
+
+Write the three commands, one per line, that upgrade the control connection and protect the data connection. No file transfer yet.`,
+      note: "The server replies 234 to the upgrade. PBSZ sets the protection buffer size and takes 0 for TLS. PROT P protects the data.",
+      hints: [
+        "Upgrade first, then the buffer size, then the protection level.",
+        "One command per line, in the order a server would accept them.",
+      ],
+      check: (e) => {
+        const lines = lwLines(e.text), errs = [];
+        if (lines.length < 3) return { pass: false, errors: ["Three commands are needed, one per line."] };
+        const up = lines.map(l => l.toUpperCase());
+        const iAuth = up.findIndex(l => l.startsWith("AUTH"));
+        const iPbsz = up.findIndex(l => l.startsWith("PBSZ"));
+        const iProt = up.findIndex(l => l.startsWith("PROT"));
+        if (iAuth < 0 || !/^AUTH\s+TLS/.test(up[iAuth])) errs.push("The first command is AUTH TLS.");
+        if (iPbsz < 0) errs.push("PBSZ is missing.");
+        else if (!/^PBSZ\s+0/.test(up[iPbsz])) errs.push("PBSZ takes 0 with TLS.");
+        if (iProt < 0) errs.push("PROT is missing.");
+        else if (!/^PROT\s+P/.test(up[iProt])) errs.push("PROT P protects the data connection. PROT C leaves it in clear.");
+        if (!(iAuth >= 0 && iPbsz > iAuth && iProt > iPbsz)) errs.push("The order is AUTH TLS, then PBSZ, then PROT.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "Control connection upgraded and data connection protected." };
+      },
+      solution: `AUTH TLS
+PBSZ 0
+PROT P`,
+    },
+    {
+      id: "pr-3-3",
+      kind: "panel",
+      title: "Read the failure",
+      brief: "Four FTP failures. Pick the cause and the first check for each.",
+      panel: [
+        { key: "a", label: "Login fails with 530 for a partner who swears the password is right", type: "select", options: ["Select one", "The account is locked, expired or not allowed from this address", "The data connection is blocked", "The certificate expired", "The file does not exist"] },
+        { key: "b", label: "Login works, listing works, every file transfer hangs then 425", type: "select", options: ["Select one", "The passive port range or the active callback is blocked", "The password is wrong", "The disk is full", "The certificate chain is incomplete"] },
+        { key: "c", label: "Transfer starts then 426 part way through a large file", type: "select", options: ["Select one", "The data connection dropped mid transfer", "The file name is invalid", "The account expired", "AUTH TLS was not issued"] },
+        { key: "d", label: "AUTH TLS is rejected with 500 or 502", type: "select", options: ["Select one", "The server does not support explicit FTPS on that port", "The password is wrong", "The passive range is closed", "The file is too large"] },
+      ],
+      hints: [
+        "530 is authentication. 425 and 426 are the data connection.",
+        "A 500-class reply to AUTH means the command is not implemented.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "The account is locked, expired or not allowed from this address") errs.push("530 is the server refusing the login, whatever the password is.");
+        if (p.b !== "The passive port range or the active callback is blocked") errs.push("Control works and data does not: that is the data path.");
+        if (p.c !== "The data connection dropped mid transfer") errs.push("426 is an aborted transfer on an established data connection.");
+        if (p.d !== "The server does not support explicit FTPS on that port") errs.push("A 500-class reply to AUTH means the command is not supported.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+  ],
+};
+const lwPrCh4 = {
+  id: "pr-4",
+  title: "HTTPS",
+  summary: "You can test a TLS endpoint, explain what a certificate failure actually is, and send a file with curl against a server that demands a client certificate.",
+  lessons: [
+    {
+      h: "What the handshake establishes",
+      p: [
+        "TLS gives you three things before any file moves: an encrypted channel, a server identity proven by a certificate that chains to a certificate authority the client trusts, and, if the server asks, a client identity proven the same way. Everything an HTTPS transfer does sits inside that.",
+        "The certificate check has three separate parts, and mixing them up is why people spend a day on the wrong thing: the chain must build to a trusted root, the name in the certificate must match the host you asked for, and the certificate must be inside its validity dates.",
+      ],
+    },
+    {
+      h: "SNI, and why one IP serves many names",
+      p: [
+        "A server with one address and many hostnames needs to know which certificate to present. Server Name Indication carries that name in the handshake. openssl s_client sets it from -connect when the value looks like a DNS name, and -servername overrides it, which is exactly what you need when you test through an IP address or a load balancer.",
+        "Testing by IP without SNI is how you get a certificate for the wrong name and conclude the partner's certificate is broken when it is not.",
+      ],
+    },
+    {
+      h: "Client certificates, and the two flags that matter",
+      p: [
+        "Mutual TLS means the server demands a client certificate. curl takes it with --cert and its private key with --key, and the trust side with --cacert when the server's chain is not in the system store. Without those, the failure is a handshake failure, not an HTTP error, and the HTTP status never appears.",
+      ],
+      code: {
+        lang: "text",
+        text: `openssl s_client -connect partner.example.com:443 -servername partner.example.com -showcerts
+curl --cacert partner-ca.pem --cert client.pem --key client.key -T payroll.dat https://partner.example.com/in/
+curl --cacert partner-ca.pem -v https://partner.example.com/health`,
+      },
+    },
+    {
+      h: "What HTTPS does not give you",
+      p: [
+        "HTTPS protects the channel. It does not prove to a third party that a particular file was sent by a particular company at a particular time, and it does not give you a signed receipt. If a partner needs non-repudiation, that is AS2 or a signature on the payload, not TLS.",
+      ],
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "Which of these is NOT part of validating a server certificate?",
+      options: ["The chain builds to a trusted root", "The name matches the host", "The dates are current", "The file size matches"],
+      answer: 3,
+      why: "File size is not certificate validation. The other three are the check.",
+    },
+    {
+      kind: "mcq",
+      prompt: "You test a partner by IP address and get a certificate for a different name. What did you most likely omit?",
+      options: ["The client certificate", "The SNI name", "The password", "The data connection"],
+      answer: 1,
+      why: "Without SNI the server presents its default certificate. -servername sets the name explicitly.",
+    },
+    {
+      kind: "blank",
+      prompt: "The curl option that supplies the client certificate for mutual TLS is",
+      before: "Option:",
+      after: ".",
+      answers: ["--cert", "-e", "--certificate"],
+      why: "--cert for the certificate and --key for its private key.",
+    },
+    {
+      kind: "mcq",
+      prompt: "A mutual TLS transfer fails and no HTTP status is ever logged. Why?",
+      options: ["The server returned 500", "The handshake failed before any HTTP request was made", "The file was too large", "The certificate expired after the request"],
+      answer: 1,
+      why: "Client certificate failures happen in the handshake, so HTTP never starts.",
+    },
+  ],
+  tasks: [
+    {
+      id: "pr-4-1",
+      kind: "cmd",
+      title: "Test the endpoint by name",
+      brief: `A partner's HTTPS endpoint is behind a load balancer and you must test it as the name, not the address. Capture the chain and the name the server presents.
+
+Write the openssl command that connects to partner.example.com on 443, sets the SNI name explicitly, and prints the certificate chain.`,
+      hints: [
+        "-servername sets the SNI value.",
+        "-showcerts prints every certificate in the chain.",
+      ],
+      check: (e) => {
+        const t = lwCmd(e.text), errs = [];
+        if (!/^openssl\s+s_client\b/.test(t)) errs.push("Use openssl s_client.");
+        if (!/-connect\s+partner\.example\.com:443/.test(t)) errs.push("Connect to partner.example.com:443.");
+        if (!/-servername\s+partner\.example\.com/.test(t)) errs.push("Set the SNI name with -servername.");
+        if (!/-showcerts/.test(t)) errs.push("Add -showcerts to print the chain.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "The chain prints leaf first, then the intermediates, and the subject names show what the server thinks you asked for." };
+      },
+      solution: "openssl s_client -connect partner.example.com:443 -servername partner.example.com -showcerts",
+    },
+    {
+      id: "pr-4-2",
+      kind: "cmd",
+      title: "Upload with a client certificate",
+      brief: `The partner's endpoint requires mutual TLS and their CA is not in the system store. You have partner-ca.pem, client.pem and client.key, and a file payroll.dat.
+
+Write the curl command that uploads payroll.dat to https://partner.example.com/in/ with those three files.`,
+      hints: [
+        "--cacert sets the trust anchor. --cert and --key are the client identity.",
+        "-T uploads a file.",
+      ],
+      check: (e) => {
+        const t = lwCmd(e.text), errs = [];
+        if (!/^curl\s/.test(t)) errs.push("Use curl.");
+        if (!/--cacert\s+partner-ca\.pem/.test(t)) errs.push("Trust their CA with --cacert partner-ca.pem.");
+        if (!/--cert\s+client\.pem/.test(t)) errs.push("Present the client certificate with --cert client.pem.");
+        if (!/--key\s+client\.key/.test(t)) errs.push("Supply its key with --key client.key.");
+        if (!/-T\s+payroll\.dat|--upload-file\s+payroll\.dat/.test(t)) errs.push("Upload the file with -T payroll.dat.");
+        if (t.indexOf("https://partner.example.com/in/") < 0) errs.push("Send it to https://partner.example.com/in/.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "The three files cover trust, identity and key, and -T makes it an upload." };
+      },
+      solution: "curl --cacert partner-ca.pem --cert client.pem --key client.key -T payroll.dat https://partner.example.com/in/",
+    },
+    {
+      id: "pr-4-3",
+      kind: "panel",
+      title: "Name the certificate failure",
+      brief: "Four handshake failures against HTTPS endpoints. Say which part of the check failed.",
+      panel: [
+        { key: "a", label: "\"certificate has expired\"", type: "select", options: ["The dates", "The chain", "The hostname", "The client certificate"] },
+        { key: "b", label: "\"unable to get local issuer certificate\"", type: "select", options: ["The dates", "The chain does not build to a trusted root", "The hostname", "The SNI name is wrong"] },
+        { key: "c", label: "\"certificate is valid for a.example.com, not b.example.com\"", type: "select", options: ["The dates", "The chain", "The hostname does not match", "The cipher suite"] },
+        { key: "d", label: "\"handshake failure\" with no HTTP status, only on the partner that demands mTLS", type: "select", options: ["The client certificate was not presented or not trusted", "The dates", "The hostname", "The server is down"] },
+      ],
+      hints: [
+        "The three parts of the server check are chain, name and dates.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "The dates") errs.push("Expiry is the validity dates.");
+        if (p.b !== "The chain does not build to a trusted root") errs.push("An issuer that cannot be found is a chain and trust problem.");
+        if (p.c !== "The hostname does not match") errs.push("A name mismatch is the hostname check.");
+        if (p.d !== "The client certificate was not presented or not trusted") errs.push("Mutual TLS failing at the handshake is the client identity.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+  ],
+};
+
+const lwPrCh5 = {
+  id: "pr-5",
+  title: "AS2",
+  summary: "You can explain why AS2 exists, write the headers that make a message AS2, and say what a missing MDN means.",
+  lessons: [
+    {
+      h: "A different animal",
+      p: [
+        "AS2 is not a transport with a shell. It is a way of sending a document over HTTP as a MIME message, signed, optionally encrypted, and answered with a receipt. RFC 4130 defines it, and the reason it exists is EDI: a trading partner needs proof that a specific document arrived, not just that bytes moved.",
+        "That is why AS2 has a receipt where SFTP has none. The MDN, the Message Disposition Notification, is the receiving system's statement that it processed the message, and it can carry a disposition of processed or failed.",
+      ],
+    },
+    {
+      h: "The headers that make it AS2",
+      bullets: [
+        "AS2-From and AS2-To identify the two trading partners. Both must be present, and the MDN's AS2-To must match the request's AS2-From.",
+        "Message-ID identifies the message. A resend with the same Message-ID is a duplicate, which is exactly how partners detect double delivery.",
+        "Disposition-Notification-To asks for a receipt.",
+        "Receipt-Delivery-Option gives an address for an asynchronous receipt, which is how you get an MDN on a separate HTTP connection.",
+        "Disposition-Notification-Options asks for a signed receipt, which is what makes it non-repudiable.",
+      ],
+    },
+    {
+      h: "Synchronous and asynchronous receipts",
+      p: [
+        "A synchronous MDN comes back as the body of the response to the POST. An asynchronous MDN goes to the URL in Receipt-Delivery-Option, on a connection the receiver opens. Both are legitimate; the difference is who dials and where you look when the receipt is missing.",
+        "If the receipt is missing, the message may still have arrived. That is the sentence to hold on to: AS2 without an MDN is an unknown state, not a failed transfer.",
+      ],
+      warn: "Retrying an AS2 message with a new Message-ID after a missing MDN is how a partner ends up with two copies of an invoice. Retry with the same Message-ID, or check with the partner first.",
+    },
+    {
+      h: "Ports and what you actually need open",
+      p: [
+        "AS2 rides on HTTP or HTTPS, so 80 or 443, inbound if you receive and outbound if you send. There is no second port and no passive range. The hard parts are certificates, signing algorithms and the receipt endpoint, not the network.",
+      ],
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "What does an MDN prove?",
+      options: ["That the TCP connection was established", "That the receiving system processed the message", "That the file was encrypted", "That the sender's certificate is valid"],
+      answer: 1,
+      why: "The MDN is a disposition notification: processed or failed. That is the point of AS2.",
+    },
+    {
+      kind: "mcq",
+      prompt: "Which header asks for an asynchronous receipt?",
+      options: ["Disposition-Notification-To", "Receipt-Delivery-Option", "AS2-To", "Message-ID"],
+      answer: 1,
+      why: "Receipt-Delivery-Option carries the URL the receiver posts the MDN to.",
+    },
+    {
+      kind: "blank",
+      prompt: "The header that identifies a message and makes duplicate detection possible is",
+      before: "Header:",
+      after: ".",
+      answers: ["message-id", "message id"],
+      why: "Message-ID. A resend with the same value is a duplicate by definition.",
+    },
+    {
+      kind: "mcq",
+      prompt: "An AS2 send times out with no MDN. What do you know?",
+      options: ["The message definitely failed", "The message may have arrived; the state is unknown", "The certificate expired", "The partner is offline"],
+      answer: 1,
+      why: "Without a receipt you have an unknown state. That is why resending with a new Message-ID is dangerous.",
+    },
+  ],
+  tasks: [
+    {
+      id: "pr-5-1",
+      kind: "cmd",
+      title: "Send an AS2 message by hand",
+      brief: `You are testing a partner's AS2 endpoint without the product. Send invoice.xml as an AS2 message from OURID to THEIRID over HTTPS, asking for a receipt.
+
+Write the curl command. The body is the file, the content type is XML, and the three AS2 headers identify the partners and ask for the MDN.`,
+      hints: [
+        "-H adds a header. --data-binary sends the file as the body.",
+        "Disposition-Notification-To is how you ask for the receipt.",
+      ],
+      check: (e) => {
+        const t = lwCmd(e.text), errs = [];
+        if (!/^curl\s/.test(t)) errs.push("Use curl.");
+        if (!/--data-binary\s+@invoice\.xml|-T\s+invoice\.xml/.test(t)) errs.push("Send invoice.xml as the body with --data-binary @invoice.xml.");
+        if (!/AS2-From:\s*OURID/i.test(t)) errs.push("Add the header AS2-From: OURID.");
+        if (!/AS2-To:\s*THEIRID/i.test(t)) errs.push("Add the header AS2-To: THEIRID.");
+        if (!/Disposition-Notification-To:/i.test(t)) errs.push("Ask for the receipt with Disposition-Notification-To.");
+        if (!/Content-Type:\s*application\/xml/i.test(t)) errs.push("Set Content-Type: application/xml.");
+        if (t.indexOf("https://") < 0) errs.push("Post it over HTTPS.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "That is a real AS2 POST: partners, body, content type and a request for the receipt." };
+      },
+      solution: `curl -H "AS2-From: OURID" -H "AS2-To: THEIRID" -H "Content-Type: application/xml" -H "Disposition-Notification-To: as2@our.example.com" --data-binary @invoice.xml https://partner.example.com/as2`,
+    },
+    {
+      id: "pr-5-2",
+      kind: "panel",
+      title: "Sync or async",
+      brief: "Four situations. Say whether the receipt comes back on the same connection or on a separate one, and where you look.",
+      panel: [
+        { key: "a", label: "The POST returns a message/disposition-notification body", type: "select", options: ["Synchronous MDN, the response is the receipt", "Asynchronous MDN, check the receipt URL", "No MDN was requested", "The message failed"] },
+        { key: "b", label: "The POST returns 200 with an empty body, and the partner later posts to our receipt URL", type: "select", options: ["Synchronous MDN", "Asynchronous MDN", "No MDN was requested", "The message failed"] },
+        { key: "c", label: "The POST returns 200 and nothing else ever arrives", type: "select", options: ["The message was processed, nothing else is needed", "A receipt was expected and has not arrived: the state is unknown", "The message definitely failed", "The certificate is wrong"] },
+        { key: "d", label: "The MDN body says disposition failed", type: "select", options: ["The receiving system processed the message", "The receiving system reports a failure: read the modifier and the text", "The connection dropped", "The sender's key is missing"] },
+      ],
+      hints: [
+        "The response body is the receipt only in the synchronous case.",
+        "disposition: processed versus failed is the receiver's own statement.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "Synchronous MDN, the response is the receipt") errs.push("A disposition body in the response is a synchronous MDN.");
+        if (p.b !== "Asynchronous MDN") errs.push("A separate post to the receipt URL is an asynchronous MDN.");
+        if (p.c !== "A receipt was expected and has not arrived: the state is unknown") errs.push("A 200 with no receipt leaves the state unknown, not successful.");
+        if (p.d !== "The receiving system reports a failure: read the modifier and the text") errs.push("A failed disposition is the receiver telling you it could not process the message.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+  ],
+};
+const lwPrCh6 = {
+  id: "pr-6",
+  title: "Choosing between them",
+  summary: "You can pick a protocol from a partner's constraints and defend the choice, including what each one cannot do.",
+  lessons: [
+    {
+      h: "The four in one paragraph each",
+      bullets: [
+        "SFTP: one encrypted connection, key or password authentication, a shell for automation, no receipts and no non-repudiation. The default for partner file exchange.",
+        "FTPS: FTP with TLS on the control connection and, if you configure it, on the data connection. Two connections, a passive port range, and a long history with firewalls. Common in older estates and with partners who never moved.",
+        "HTTPS: the web. One connection, mutual TLS if the partner insists, and it moves a file as a request body. Simple to expose, and no receipt either.",
+        "AS2: HTTP plus signatures and receipts. The only one of the four that gives a partner proof of delivery for a specific document, which is why EDI lives there.",
+      ],
+    },
+    {
+      h: "What each one cannot do",
+      p: [
+        "Interviewers ask this because it separates people who have configured a protocol from people who have read about it.",
+      ],
+      bullets: [
+        "SFTP cannot give you a signed receipt. If a partner asks for non-repudiation over SFTP, the answer is a signed payload or a different protocol.",
+        "Plain FTP has no encryption at all. Everything, including the password, crosses the network in clear.",
+        "FTPS protects the channel but not the document, and it still needs the data connection to work, which is where it usually fails.",
+        "AS2 is not for bulk. It is designed for documents, one message at a time, with a receipt.",
+      ],
+    },
+    {
+      h: "How to answer the question",
+      p: [
+        "When someone asks which protocol to use, the answer starts with the partner's constraints, not with your preference: what they already run, whether they need a receipt, whether their firewall will allow a passive range, and what their security policy says about encryption at rest.",
+      ],
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "A partner needs proof that a specific document was delivered and processed. Which protocol gives that?",
+      options: ["SFTP", "FTPS", "HTTPS", "AS2"],
+      answer: 3,
+      why: "AS2's MDN is the receipt. The others move bytes and report success on the channel.",
+    },
+    {
+      kind: "mcq",
+      prompt: "Which protocol sends the password in clear?",
+      options: ["SFTP", "FTP without TLS", "FTPS", "AS2 over HTTPS"],
+      answer: 1,
+      why: "Plain FTP has no encryption, so the USER and PASS commands cross the network readable.",
+    },
+    {
+      kind: "mcq",
+      prompt: "A partner's firewall team refuses to open a port range. Which protocol choice avoids the argument?",
+      options: ["Active FTP", "Passive FTP", "SFTP or HTTPS, which need one port", "AS2 with an asynchronous MDN"],
+      answer: 2,
+      why: "SFTP and HTTPS need one port each. FTP needs a data path as well, in either mode.",
+    },
+  ],
+  tasks: [
+    {
+      id: "pr-6-1",
+      kind: "panel",
+      title: "Pick the protocol",
+      brief: "Four partner requirements. Pick the protocol and say why, in the terms the partner will accept.",
+      panel: [
+        { key: "a", label: "A new partner, no legacy, needs a nightly file both ways and has a hardened firewall", type: "select", options: ["SFTP on one port", "Active FTP", "Passive FTP with a port range", "AS2"] },
+        { key: "b", label: "An EDI partner who needs a signed receipt per document", type: "select", options: ["SFTP", "HTTPS", "AS2", "FTPS"] },
+        { key: "c", label: "A legacy partner whose server only speaks FTP and who cannot change it this year", type: "select", options: ["Plain FTP and accept the risk", "FTPS on the same server, with AUTH TLS and PROT P", "SFTP", "AS2"] },
+        { key: "d", label: "An internal application that must post a file to a web endpoint over mutual TLS", type: "select", options: ["HTTPS with a client certificate", "SFTP", "AS2", "Active FTP"] },
+      ],
+      hints: [
+        "Match the protocol to the constraint, not to preference.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "SFTP on one port") errs.push("A new partner with a hardened firewall is an SFTP conversation: one port, keys, no data range.");
+        if (p.b !== "AS2") errs.push("A signed receipt per document is AS2.");
+        if (p.c !== "FTPS on the same server, with AUTH TLS and PROT P") errs.push("A server that cannot move off FTP can usually be upgraded to explicit FTPS in place.");
+        if (p.d !== "HTTPS with a client certificate") errs.push("A web endpoint with mutual TLS is HTTPS.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+    {
+      id: "pr-6-2",
+      kind: "panel",
+      title: "What it cannot do",
+      brief: "Four requests that a protocol cannot satisfy. Say which protocol is being asked for and what it actually cannot do.",
+      panel: [
+        { key: "a", label: "\"We need a signed receipt over SFTP\"", type: "select", options: ["SFTP cannot provide a signed receipt; sign the payload or use AS2", "SFTP can, with the -s flag", "FTPS provides it", "It needs a second port"] },
+        { key: "b", label: "\"Send us 40 GB a day over AS2\"", type: "select", options: ["AS2 handles it the same as any other", "AS2 is built for documents and receipts, not bulk", "AS2 needs a passive range for that", "AS2 compresses it automatically"] },
+        { key: "c", label: "\"Keep the FTP server and just encrypt the password\"", type: "select", options: ["Encrypting only the password leaves the files in clear", "That is exactly what PROT C does", "AUTH TLS alone protects the files", "Passive mode encrypts the data"] },
+      ],
+      hints: [
+        "AUTH TLS protects the control connection. PROT decides the data connection.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "SFTP cannot provide a signed receipt; sign the payload or use AS2") errs.push("SFTP has no receipt mechanism. The options are a signed payload or a different protocol.");
+        if (p.b !== "AS2 is built for documents and receipts, not bulk") errs.push("AS2 is a document exchange protocol with receipts, not a bulk mover.");
+        if (p.c !== "Encrypting only the password leaves the files in clear") errs.push("Control connection only is PROT C, and the files stay in clear.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+  ],
+};
+
+const lwProtocols = {
+  id: "protocols",
+  name: "Transfer protocols",
+  short: "Protocols",
+  tagline: "SFTP · FTP/FTPS · HTTPS · AS2",
+  blurb: "The four protocols an MFT job actually asks about, one family per chapter: what each rides on, how it authenticates, what the partner sees, and the distinction from its nearest neighbour that interviewers probe.",
+  chapters: [lwPrCh1, lwPrCh2, lwPrCh3, lwPrCh4, lwPrCh5, lwPrCh6],
+  sources: [
+    { label: "OpenSSH ssh(1) manual", url: "https://man.openbsd.org/ssh" },
+    { label: "OpenSSH ssh-keygen(1) manual", url: "https://man.openbsd.org/ssh-keygen" },
+    { label: "OpenSSH sftp(1) manual", url: "https://man.openbsd.org/sftp" },
+    { label: "RFC 4253: The Secure Shell (SSH) Transport Layer Protocol", url: "https://www.rfc-editor.org/rfc/rfc4253.txt" },
+    { label: "RFC 4252: The Secure Shell (SSH) Authentication Protocol", url: "https://www.rfc-editor.org/rfc/rfc4252.txt" },
+    { label: "RFC 959: File Transfer Protocol", url: "https://www.rfc-editor.org/rfc/rfc959.txt" },
+    { label: "RFC 4217: Securing FTP with TLS", url: "https://www.rfc-editor.org/rfc/rfc4217.txt" },
+    { label: "RFC 4130: MIME-Based Secure Peer-to-Peer Business Data Interchange Using HTTP (AS2)", url: "https://www.rfc-editor.org/rfc/rfc4130.txt" },
+    { label: "OpenSSL s_client documentation", url: "https://docs.openssl.org/3.0/man1/openssl-s_client/" },
+    { label: "OpenSSL x509 documentation", url: "https://docs.openssl.org/3.0/man1/openssl-x509/" },
+    { label: "curl manual page", url: "https://curl.se/docs/manpage.html" },
+  ],
+};
+/* ============================ Configuration and troubleshooting course ============================ */
+const lwTrCh1 = {
+  id: "tr-1",
+  title: "Onboarding a partner end to end",
+  summary: "You can run an onboarding from the first email to a proven transfer, and you know what to collect before anyone touches a firewall.",
+  lessons: [
+    {
+      h: "The list that prevents the 3am call",
+      p: [
+        "Most partner incidents are missing information, not broken software. The onboarding conversation has to end with eight answers written down, and the transfer tested in both directions if both directions exist.",
+      ],
+      bullets: [
+        "Protocol, hostname and port, and whether the partner's server is the listener or ours.",
+        "Authentication: key or password, which account, and who owns the key rotation.",
+        "Encryption: TLS, PGP or none, and what the partner's policy requires.",
+        "Paths: exact source and destination directories, and whether they exist already.",
+        "File naming and the schedule, including time zone.",
+        "Receipts: whether the partner needs an MDN, or a marker file, or nothing.",
+        "Monitoring: who is told when a transfer fails, and how.",
+        "A test window and the person on the partner side who can watch their end.",
+      ],
+    },
+    {
+      h: "Prove it before you declare it",
+      p: [
+        "An onboarding is done when a file you sent has been read by the partner and a file they sent has been read by you, in the same run, with the evidence written down. A successful login is not an onboarding.",
+      ],
+      code: {
+        lang: "text",
+        text: `sftp -vv partner@partner.example.com
+put testfile.dat
+ls -l testfile.dat
+# on the partner side: confirm the file, its size and its checksum`,
+      },
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "What proves an onboarding is finished?",
+      options: ["The partner confirmed the firewall is open", "A file transferred each way and was read at the far end", "The account was created", "The certificate was installed"],
+      answer: 1,
+      why: "The proof is a file that arrived and was read, in both directions if both exist.",
+    },
+    {
+      kind: "blank",
+      prompt: "The two numbers a firewall team needs for SFTP are the port and the",
+      before: "and the",
+      after: "that initiates.",
+      answers: ["direction", "side", "host"],
+      why: "Port plus who dials. For SFTP that is TCP 22 and the partner dials us, or we dial them.",
+    },
+    {
+      kind: "mcq",
+      prompt: "Why write down who owns key rotation?",
+      options: ["Because keys expire and nobody remembers whose job it is", "Because it changes the port", "Because it is required by TLS", "Because it affects the file size"],
+      answer: 0,
+      why: "An unowned rotation is an outage with a date on it.",
+    },
+  ],
+  tasks: [
+    {
+      id: "tr-1-1",
+      kind: "panel",
+      title: "What is missing from this onboarding",
+      brief: "A partner sends one line: \"We will SFTP the daily file to you at 6am.\" Pick what is still unknown before you can build anything.",
+      panel: [
+        { key: "a", label: "The most important missing item", type: "select", options: ["Select one", "The account, the key and who holds it", "The file size", "The partner's company name", "The day of the week"] },
+        { key: "b", label: "The second", type: "select", options: ["Select one", "The exact source and destination path, and whether they exist", "Their time zone only", "Their server's OS", "Their phone number"] },
+        { key: "c", label: "The third", type: "select", options: ["Select one", "What happens when a transfer fails and who is told", "The colour of the dashboard", "Their FTP client", "The file extension"] },
+      ],
+      hints: [
+        "Authentication and paths are the two that block the build.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "The account, the key and who holds it") errs.push("Without an account and a key there is nothing to authenticate with.");
+        if (p.b !== "The exact source and destination path, and whether they exist") errs.push("Paths are where onboardings fail first: the destination often does not exist.");
+        if (p.c !== "What happens when a transfer fails and who is told") errs.push("Failure handling and alerting is the third thing that must be agreed, not discovered.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+    {
+      id: "tr-1-2",
+      kind: "cmd",
+      title: "The first test",
+      brief: `You have the account partner@partner.example.com, a key at partner_key, and a test file testfile.dat. Prove the session and the upload in one command each.
+
+Write the two commands, one per line: a verbose session check, then an upload of the test file with that key.`,
+      hints: [
+        "sftp takes -v for verbosity and -i for the identity file.",
+        "put is the sftp command that uploads.",
+      ],
+      check: (e) => {
+        const lines = lwLines(e.text), errs = [];
+        if (lines.length < 2) return { pass: false, errors: ["Two commands: the session check, then the upload."] };
+        if (!/^sftp\b/.test(lines[0]) || !/-v/.test(lines[0])) errs.push("The first command is sftp with -v for the handshake detail.");
+        if (!/-i\s*partner_key/.test(lines[0])) errs.push("Use the key with -i partner_key.");
+        const joined = lines.join(" ").toLowerCase();
+        if (joined.indexOf("put testfile.dat") < 0 && joined.indexOf("put ") < 0) errs.push("Upload with put testfile.dat.");
+        if (joined.indexOf("partner@partner.example.com") < 0) errs.push("Connect as partner@partner.example.com.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "A verbose session plus an explicit upload is the smallest proof of an onboarding." };
+      },
+      solution: `sftp -v -i partner_key partner@partner.example.com
+put testfile.dat`,
+    },
+    {
+      id: "tr-1-3",
+      kind: "panel",
+      title: "Which end is which",
+      brief: "Three onboarding situations. Say who listens, who dials and where the firewall rule goes.",
+      panel: [
+        { key: "a", label: "The partner pushes files to us over SFTP", type: "select", options: ["Select one", "We listen on 22, the partner dials in", "We dial out on 22", "Both sides dial", "Nobody listens, it is peer to peer"] },
+        { key: "b", label: "We pull files from the partner over SFTP", type: "select", options: ["Select one", "The partner listens, we dial out", "We listen, the partner dials in", "Both sides listen", "The firewall dials"] },
+        { key: "c", label: "The partner sends AS2 over HTTPS and wants an asynchronous receipt", type: "select", options: ["Select one", "They dial our 443, and we dial their receipt URL afterwards", "We dial their 443 only", "Neither side dials", "Both on port 22"] },
+      ],
+      hints: [
+        "The listener is the server. The dialler needs an outbound rule.",
+        "An asynchronous MDN means the receiver becomes the client for that one call.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "We listen on 22, the partner dials in") errs.push("Inbound push: we listen.");
+        if (p.b !== "The partner listens, we dial out") errs.push("Outbound pull: they listen, we dial.");
+        if (p.c !== "They dial our 443, and we dial their receipt URL afterwards") errs.push("An asynchronous MDN makes the receiver dial out to the receipt URL.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+  ],
+};
+
+const lwTrCh2 = {
+  id: "tr-2",
+  title: "Handshake failures",
+  summary: "You can tell a refused connection from a timeout from a failed negotiation, and read ssh -vvv to the line that names the cause.",
+  lessons: [
+    {
+      h: "Four different failures that all look like \"it will not connect\"",
+      bullets: [
+        "Connection refused: something answered and said no. The host is up and nothing is listening on that port, or a local firewall rejected it.",
+        "Timeout: nothing answered. A firewall is dropping packets, or the address is wrong.",
+        "Banner or protocol mismatch: something is listening but it is not the protocol you think. An SFTP client pointed at an FTP server gets exactly this.",
+        "Handshake failure: the protocol started and the negotiation died. The message names the algorithm or the certificate, and this is the only one where ssh -vvv tells you the answer directly.",
+      ],
+    },
+    {
+      h: "Reading the verbose output",
+      p: [
+        "ssh -vvv prints its stages in order: connecting, the protocol version exchange, key exchange, host key verification, authentication, then the channel and subsystem. The first line that says no is the answer, and everything after it is a consequence.",
+      ],
+      code: {
+        lang: "text",
+        text: `debug1: Connecting to partner.example.com [203.0.113.9] port 22.
+debug1: Local version string SSH-2.0-OpenSSH_9.6
+debug1: kex: algorithm: sntrup761x25519-sha512@openssh.com
+debug1: Server host key: ssh-ed25519 SHA256:...
+debug1: Authentications that can continue: publickey,password
+partner@partner.example.com: Permission denied (publickey,password).`,
+      },
+      warn: "The last line is the symptom, not the cause. In this example the cause is above it: the server offered publickey and password and we had neither.",
+    },
+    {
+      h: "The mismatch nobody checks",
+      p: [
+        "An SFTP client against an FTP server, or the reverse, produces a failure that looks like a broken server. The tell is the banner: an FTP server greets you with a 220 line in plain text, an SSH server sends an identification string starting SSH-2.0.",
+      ],
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "\"Connection refused\" tells you what?",
+      options: ["A firewall dropped the packets", "Something answered and nothing is listening on that port", "The key is wrong", "The certificate expired"],
+      answer: 1,
+      why: "Refused means an answer came back. A drop gives a timeout instead.",
+    },
+    {
+      kind: "mcq",
+      prompt: "A timeout usually means",
+      options: ["The password is wrong", "Packets are being dropped, often by a firewall", "The host key changed", "The cipher is weak"],
+      answer: 1,
+      why: "No answer at all is a drop, not a refusal.",
+    },
+    {
+      kind: "blank",
+      prompt: "The first line of a verbose ssh session that reports a problem is the",
+      before: "The",
+      after: ", and the lines after it are consequences.",
+      answers: ["cause", "first failure", "answer"],
+      why: "Read top down and stop at the first failure.",
+    },
+    {
+      kind: "mcq",
+      prompt: "An SFTP client against an FTP server fails immediately. What is the tell?",
+      options: ["The server sends a 220 text greeting instead of an SSH identification string", "The password is wrong", "The certificate is expired", "The passive range is closed"],
+      answer: 0,
+      why: "FTP greets with a 220 line. SSH sends an identification string. The mismatch is visible before any authentication.",
+    },
+  ],
+  tasks: [
+    {
+      id: "tr-2-1",
+      kind: "panel",
+      title: "Name the failure",
+      brief: "Four symptoms. Say which failure each one is and where you look next.",
+      panel: [
+        { key: "a", label: "Connect fails in under a second with \"Connection refused\"", type: "select", options: ["Nothing is listening on that port", "Packets are being dropped", "The key is not authorised", "The certificate expired"] },
+        { key: "b", label: "Connect hangs for 30 seconds then times out", type: "select", options: ["The port is closed and refusing", "A firewall is dropping the packets", "The host key changed", "The user does not exist"] },
+        { key: "c", label: "Connect succeeds, then the session dies at key exchange with a named algorithm", type: "select", options: ["A negotiation failure between the two sides", "A wrong password", "A missing file", "A DNS problem"] },
+        { key: "d", label: "The server sends 220 and the sftp client prints garbage then exits", type: "select", options: ["The port is an FTP server, not an SSH server", "The key is wrong", "The disk is full", "The cipher is weak"] },
+      ],
+      hints: [
+        "Refused is an answer. Timeout is silence.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "Nothing is listening on that port") errs.push("Refused means an answer came back from a host with nothing on that port.");
+        if (p.b !== "A firewall is dropping the packets") errs.push("A hang and a timeout is silence, which is a drop.");
+        if (p.c !== "A negotiation failure between the two sides") errs.push("A named algorithm at key exchange is a negotiation failure.");
+        if (p.d !== "The port is an FTP server, not an SSH server") errs.push("A 220 greeting is FTP. The port is wrong.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+    {
+      id: "tr-2-2",
+      kind: "cmd",
+      title: "Prove which service is on the port",
+      brief: `A partner insists their server speaks SFTP on port 2222 and your client fails instantly. Before you argue, read the banner.
+
+Write the command that connects to partner.example.com on 2222 and prints what the server says first, without starting a full session.`,
+      note: "A short timeout is enough: the banner arrives before any authentication.",
+      hints: [
+        "openssl s_client is for TLS. For a raw banner, connect and read.",
+        "ssh with -v prints the remote protocol version it received.",
+      ],
+      check: (e) => {
+        const t = lwCmd(e.text), errs = [];
+        const ok = /^(ssh\s+-v|nc\s|telnet\s|openssl\s+s_client)/.test(t);
+        if (!ok) errs.push("Connect and read the banner: ssh -v, nc or telnet all show it.");
+        if (t.indexOf("partner.example.com") < 0) errs.push("Point it at partner.example.com.");
+        if (!/2222/.test(t)) errs.push("Use port 2222, the port in dispute.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "An SSH server answers SSH-2.0-... and an FTP server answers 220. That settles the argument in one line." };
+      },
+      solution: "ssh -v -p 2222 partner@partner.example.com",
+    },
+  ],
+};
+const lwTrCh3 = {
+  id: "tr-3",
+  title: "Host keys and key material",
+  summary: "You can clear a host key mismatch without disabling the check, and fix a private key that the client refuses to use.",
+  lessons: [
+    {
+      h: "The mismatch, and the two wrong fixes",
+      p: [
+        "The client remembers each server's host key in known_hosts. If the key changes, ssh refuses to continue, because a changed key is what a man in the middle looks like. Servers legitimately change keys after a rebuild, a migration or a load balancer swap, and that is why the message says the key changed rather than that an attack is happening.",
+        "The wrong fixes are the ones that get used: deleting known_hosts entirely, or setting StrictHostKeyChecking to no. The first loses every host you trust, the second stops checking. ssh-keygen -R removes the one entry, and -F tells you whether an entry exists.",
+      ],
+      code: {
+        lang: "text",
+        text: `ssh-keygen -F partner.example.com
+ssh-keygen -R partner.example.com
+ssh-keyscan -t ed25519 partner.example.com`,
+      },
+      warn: "ssh-keyscan collects a key without proving who sent it. Use it to repopulate an entry you have verified with the partner out of band, not as a substitute for verification.",
+    },
+    {
+      h: "Key formats, permissions and the user",
+      p: [
+        "A private key is a file, and the client checks it: OpenSSH refuses a private key that other users can read, and the message says the permissions are too open. That is a file permission failure, not a key failure, and chmod 600 is the fix.",
+        "Format is the second trap. Older systems want PEM, newer ones use the OpenSSH format, and ssh-keygen can convert with -m PEM and export or import the RFC 4716 form with -e and -i. The third trap is the user: a key that works for your login does nothing for the service account the scheduler runs as.",
+      ],
+      code: {
+        lang: "text",
+        text: `chmod 600 partner_key
+ssh-keygen -y -f partner_key
+ssh-keygen -p -f partner_key
+ssh-keygen -e -f partner_key.pub`,
+      },
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "A host key changed after a server rebuild. What is the correct action?",
+      options: ["Delete known_hosts", "Remove the one entry with ssh-keygen -R and verify the new key with the partner", "Set StrictHostKeyChecking to no", "Ignore it"],
+      answer: 1,
+      why: "Remove the single stale entry and verify the new key out of band. Disabling the check is how the check stops working.",
+    },
+    {
+      kind: "mcq",
+      prompt: "The client refuses a private key and mentions permissions. What is wrong?",
+      options: ["The key is expired", "The file is readable by other users", "The passphrase is wrong", "The server key changed"],
+      answer: 1,
+      why: "A private key readable by others is refused. chmod 600 fixes it.",
+    },
+    {
+      kind: "blank",
+      prompt: "The command that prints the public key from a private key file is ssh-keygen",
+      before: "ssh-keygen",
+      after: "",
+      answers: ["-y", " -y"],
+      why: "-y reads the private key and prints the public half, which is how you check a key pair matches.",
+    },
+  ],
+  tasks: [
+    {
+      id: "tr-3-1",
+      kind: "cmd",
+      title: "Clear one stale host key",
+      brief: `The partner rebuilt their server overnight and your client now refuses to connect because the host key changed. You have confirmed the new fingerprint with them by phone.
+
+Write the command that removes only that host's entry from known_hosts, then the command that proves the public key matches the private key you hold in partner_key.`,
+      hints: [
+        "ssh-keygen -R removes one host. -F finds one.",
+        "-y prints the public half of a private key.",
+      ],
+      check: (e) => {
+        const lines = lwLines(e.text), errs = [];
+        if (lines.length < 2) return { pass: false, errors: ["Two commands, one per line."] };
+        if (!/^ssh-keygen\s+-R\s+partner\.example\.com/.test(lines[0])) errs.push("The first command is ssh-keygen -R partner.example.com.");
+        if (!/^ssh-keygen\s+-y\s+-f\s+partner_key/.test(lines[1]) && !/^ssh-keygen\s+-y\b/.test(lines[1])) errs.push("The second command is ssh-keygen -y -f partner_key.");
+        const joined = e.text;
+        if (/rm\s+.*known_hosts|StrictHostKeyChecking\s*=\s*no/i.test(joined)) errs.push("Do not delete known_hosts or disable the check. Remove the one entry.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "One entry removed, one key pair proven, and the check still on." };
+      },
+      solution: `ssh-keygen -R partner.example.com
+ssh-keygen -y -f partner_key`,
+    },
+    {
+      id: "tr-3-2",
+      kind: "panel",
+      title: "Host key, user key or permissions",
+      brief: "Four failures. Say which object is at fault and the first check.",
+      panel: [
+        { key: "a", label: "\"REMOTE HOST IDENTIFICATION HAS CHANGED\"", type: "select", options: ["The server's host key in known_hosts", "Our user key", "The file permissions", "The cipher suite"] },
+        { key: "b", label: "\"WARNING: UNPROTECTED PRIVATE KEY FILE\"", type: "select", options: ["The host key", "The private key file is readable by others", "The server's certificate", "The user's shell"] },
+        { key: "c", label: "Login works for you, fails for the scheduler account", type: "select", options: ["The host key changed", "The scheduler runs as another user without that key or its permissions", "The cipher is unsupported", "The certificate expired"] },
+        { key: "d", label: "\"Load key: invalid format\"", type: "select", options: ["The key is in a format the client cannot read", "The key is not authorised", "The host key changed", "The disk is full"] },
+      ],
+      hints: [
+        "Format, permission and identity are three separate problems.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "The server's host key in known_hosts") errs.push("A changed identification is the host key entry.");
+        if (p.b !== "The private key file is readable by others") errs.push("UNPROTECTED PRIVATE KEY FILE is exactly the permissions check.");
+        if (p.c !== "The scheduler runs as another user without that key or its permissions") errs.push("Works for you and not for cron is the user and its key.");
+        if (p.d !== "The key is in a format the client cannot read") errs.push("Invalid format is a format problem: convert it.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+  ],
+};
+
+const lwTrCh4 = {
+  id: "tr-4",
+  title: "Cipher and algorithm negotiation",
+  summary: "You can read a negotiation failure, query what each side supports, and avoid the shortcut that weakens the connection.",
+  lessons: [
+    {
+      h: "The negotiation is a list exchange",
+      p: [
+        "Both sides send what they support and the first mutually acceptable choice wins, in the client's order. A failure means the two lists do not overlap: no common key exchange, host key algorithm, cipher or MAC. The verbose output names the stage that failed, and ssh -Q lists what your client supports.",
+        "On the TLS side the same exchange happens with cipher suites, and openssl s_client can be pointed at a specific protocol or cipher list to prove what a server will accept.",
+      ],
+      code: {
+        lang: "text",
+        text: `ssh -Q cipher
+ssh -Q kex
+ssh -o Ciphers=aes256-ctr partner@partner.example.com
+openssl s_client -connect partner.example.com:443 -servername partner.example.com -tls1_2`,
+      },
+    },
+    {
+      h: "The shortcut that always works and should not be used",
+      p: [
+        "Every negotiation failure can be made to disappear by enabling legacy algorithms, and every time you do it you weaken every connection that client makes. The correct sequence is: find out what the server offers, find out what your client offers, and change the narrower side deliberately, with a date and a reason.",
+      ],
+      warn: "A server that only offers old algorithms is a finding to raise, not a setting to accept quietly. Write it down and give it an owner.",
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "What does a negotiation failure mean?",
+      options: ["The password is wrong", "The two sides have no algorithm in common", "The certificate expired", "The host is down"],
+      answer: 1,
+      why: "No overlap between the offered lists at some stage of the handshake.",
+    },
+    {
+      kind: "mcq",
+      prompt: "Which command lists the ciphers your ssh client supports?",
+      options: ["ssh -V", "ssh -Q cipher", "ssh -vv", "ssh -G"],
+      answer: 1,
+      why: "ssh -Q queries supported algorithms, and -Q cipher narrows it to ciphers.",
+    },
+    {
+      kind: "blank",
+      prompt: "Forcing a TLS version in a test is done with -tls1_2 or -tls1_3 on",
+      before: "Command:",
+      after: ".",
+      answers: ["openssl s_client", "s_client"],
+      why: "openssl s_client takes -tls1_2 and -tls1_3 to pin the protocol version.",
+    },
+  ],
+  tasks: [
+    {
+      id: "tr-4-1",
+      kind: "cmd",
+      title: "Pin the protocol version",
+      brief: `A partner says their HTTPS endpoint only accepts TLS 1.2 and your client keeps failing. Prove what the server accepts.
+
+Write the openssl command that connects to partner.example.com on 443 with the SNI name set and pins TLS 1.2.`,
+      hints: [
+        "-tls1_2 pins the version.",
+        "-servername sets the SNI name.",
+      ],
+      check: (e) => {
+        const t = lwCmd(e.text), errs = [];
+        if (!/^openssl\s+s_client\b/.test(t)) errs.push("Use openssl s_client.");
+        if (!/-connect\s+partner\.example\.com:443/.test(t)) errs.push("Connect to partner.example.com:443.");
+        if (!/-servername\s+partner\.example\.com/.test(t)) errs.push("Set -servername so the right certificate is presented.");
+        if (!/-tls1_2\b/.test(t)) errs.push("Pin the version with -tls1_2.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "If the handshake completes, the server accepts TLS 1.2; if it fails, the failure names the reason." };
+      },
+      solution: "openssl s_client -connect partner.example.com:443 -servername partner.example.com -tls1_2",
+    },
+    {
+      id: "tr-4-2",
+      kind: "panel",
+      title: "Negotiation or something else",
+      brief: "Four failures. Say whether it is a negotiation problem and what you check.",
+      panel: [
+        { key: "a", label: "\"no matching key exchange method found\"", type: "select", options: ["Select one", "Negotiation: the key exchange lists do not overlap", "The password is wrong", "The host key changed", "The file is missing"] },
+        { key: "b", label: "\"no matching cipher found\"", type: "select", options: ["Select one", "Negotiation: the cipher lists do not overlap", "The account is locked", "The certificate expired", "The disk is full"] },
+        { key: "c", label: "TLS handshake fails with \"no shared cipher\"", type: "select", options: ["Select one", "Negotiation: no common TLS cipher suite", "The client certificate is missing", "The DNS is wrong", "The file name is invalid"] },
+        { key: "d", label: "Handshake completes but login is refused", type: "select", options: ["Select one", "Negotiation succeeded; this is authentication", "Negotiation failed", "The port is wrong", "The host key changed"] },
+      ],
+      hints: [
+        "If the handshake completes, negotiation is done and the problem is later.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "Negotiation: the key exchange lists do not overlap") errs.push("A named key exchange failure is negotiation.");
+        if (p.b !== "Negotiation: the cipher lists do not overlap") errs.push("A named cipher failure is negotiation.");
+        if (p.c !== "Negotiation: no common TLS cipher suite") errs.push("No shared cipher is the TLS version of the same failure.");
+        if (p.d !== "Negotiation succeeded; this is authentication") errs.push("A completed handshake means the negotiation worked.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+  ],
+};
+const lwTrCh5 = {
+  id: "tr-5",
+  title: "Certificates: expiry, chain, trust",
+  summary: "You can tell an expired certificate from an untrusted one from an incomplete chain, and prove each with one command.",
+  lessons: [
+    {
+      h: "Three failures, three messages",
+      p: [
+        "Expired is the dates. Untrusted is a chain that does not reach a root the client trusts, which is what \"unable to get local issuer certificate\" means and is almost always a missing intermediate. Wrong name is the hostname check, and it is the one that appears when you test by IP without SNI.",
+        "openssl x509 reads a certificate file and prints its dates, subject and issuer. openssl verify builds the chain against a CA file, and -untrusted supplies the intermediates the server did not send.",
+      ],
+      code: {
+        lang: "text",
+        text: `openssl x509 -in partner.pem -noout -subject -issuer -dates
+openssl x509 -in partner.pem -noout -checkend 604800
+openssl verify -CAfile partner-ca.pem -untrusted intermediates.pem partner.pem`,
+      },
+    },
+    {
+      h: "Why the chain breaks in production and not in testing",
+      p: [
+        "Many servers send only the leaf certificate. Browsers often hide this because they cache or fetch the intermediate; command line tools and appliances do not, and they fail. That is why the same URL works in a browser and fails from a server.",
+      ],
+      warn: "An expired certificate on a partner's server is their incident, not yours. Your job is to prove it with -dates and hand them the evidence, not to add -k to your client.",
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "\"unable to get local issuer certificate\" usually means",
+      options: ["The certificate expired", "The chain does not build to a trusted root, often a missing intermediate", "The hostname is wrong", "The key is wrong"],
+      answer: 1,
+      why: "The issuer cannot be found, so the chain is incomplete or the root is not trusted.",
+    },
+    {
+      kind: "mcq",
+      prompt: "Which command prints a certificate's validity dates?",
+      options: ["openssl x509 -noout -dates", "openssl verify", "openssl s_client -brief", "openssl req -new"],
+      answer: 0,
+      why: "x509 -noout -dates prints notBefore and notAfter.",
+    },
+    {
+      kind: "blank",
+      prompt: "The openssl verify option that supplies intermediate certificates is",
+      before: "Option:",
+      after: ".",
+      answers: ["-untrusted"],
+      why: "-untrusted supplies the intermediates; -CAfile supplies the trust anchors.",
+    },
+  ],
+  tasks: [
+    {
+      id: "tr-5-1",
+      kind: "cmd",
+      title: "Prove the expiry",
+      brief: `A transfer started failing this morning and you suspect the partner's certificate expired. You have their certificate in partner.pem.
+
+Write the command that prints its subject, issuer and validity dates, and a second command that tells you whether it expires within the next seven days.`,
+      hints: [
+        "-noout stops openssl printing the encoded certificate.",
+        "-checkend takes a number of seconds.",
+      ],
+      check: (e) => {
+        const lines = lwLines(e.text), errs = [];
+        if (lines.length < 2) return { pass: false, errors: ["Two commands, one per line."] };
+        if (!/^openssl\s+x509\s+-in\s+partner\.pem/.test(lines[0]) || !/-dates/.test(lines[0])) errs.push("The first prints the dates: openssl x509 -in partner.pem -noout -dates.");
+        if (!/-checkend\s+604800/.test(lines[1])) errs.push("The second uses -checkend 604800, which is seven days in seconds.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "Dates plus a seven day check is the evidence a partner will accept." };
+      },
+      solution: `openssl x509 -in partner.pem -noout -subject -issuer -dates
+openssl x509 -in partner.pem -noout -checkend 604800`,
+    },
+    {
+      id: "tr-5-2",
+      kind: "panel",
+      title: "Expired, untrusted or wrong name",
+      brief: "Four failures. Say which check failed and the fix that does not weaken the client.",
+      panel: [
+        { key: "a", label: "\"certificate has expired\"", type: "select", options: ["Dates: the partner must renew", "Chain: add the intermediate", "Name: use the right hostname", "Trust: add -k"] },
+        { key: "b", label: "Browser works, command line says unable to get local issuer", type: "select", options: ["Dates", "The server sends no intermediate: supply it or ask them to send it", "The hostname is wrong", "The key is wrong"] },
+        { key: "c", label: "Testing by IP gives a certificate for another name", type: "select", options: ["Dates", "Chain", "The SNI name was not set", "The cipher is weak"] },
+        { key: "d", label: "A colleague suggests -k to get past it", type: "select", options: ["It disables verification and hides the real problem", "It fixes the chain", "It renews the certificate", "It sets SNI"] },
+      ],
+      hints: [
+        "-k turns off verification entirely. It is never the fix.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "Dates: the partner must renew") errs.push("Expiry is the dates, and the fix is on the partner's side.");
+        if (p.b !== "The server sends no intermediate: supply it or ask them to send it") errs.push("Works in a browser and not on the command line is the classic missing intermediate.");
+        if (p.c !== "The SNI name was not set") errs.push("A certificate for another name when testing by IP is a missing SNI value.");
+        if (p.d !== "It disables verification and hides the real problem") errs.push("-k disables verification. It is not a fix.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+  ],
+};
+
+const lwTrCh6 = {
+  id: "tr-6",
+  title: "FTP passive mode and firewalls",
+  summary: "You can tell a passive-range problem from an active-callback problem and name the firewall rule that fixes each.",
+  lessons: [
+    {
+      h: "Two modes, two rules",
+      p: [
+        "The control connection always works the same way. The data connection does not. In passive mode the client opens it to a port the server names, so the client needs outbound access to the server's passive range. In active mode the server opens it back to the client, so the client needs inbound access from the server.",
+        "curl can be told which to use: --ftp-pasv for passive, --ftp-port to request active and to supply the address. If a transfer works from one network and not another, the mode and the firewall are the first two things to compare.",
+      ],
+      code: {
+        lang: "text",
+        text: `curl --ftp-pasv -u user:pass ftp://partner.example.com/in/ -T file.dat
+curl --ftp-port - -u user:pass ftp://partner.example.com/in/ -T file.dat`,
+      },
+    },
+    {
+      h: "The symptom that names the mode",
+      p: [
+        "A listing works and a file transfer hangs: the control connection is fine and the data connection is not, which points at the passive range or the active callback. A 425 in the log is the server saying it could not open the data connection. A 426 is a data connection that opened and then died.",
+      ],
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "A transfer works from the office and fails from the data centre. What is the first thing to compare?",
+      options: ["The password", "The FTP mode and the firewall rules for the data connection", "The certificate", "The file size"],
+      answer: 1,
+      why: "The data connection is what differs between networks. Compare mode and rules.",
+    },
+    {
+      kind: "mcq",
+      prompt: "Which curl option forces passive mode?",
+      options: ["--ftp-port", "--ftp-pasv", "--insecure", "--cert"],
+      answer: 1,
+      why: "--ftp-pasv is passive. --ftp-port requests active mode.",
+    },
+    {
+      kind: "blank",
+      prompt: "A server reply of 425 means the server could not open the",
+      before: "425:",
+      after: "connection.",
+      answers: ["data"],
+      why: "425 is the data connection. The control connection is working, which is how you got the reply.",
+    },
+  ],
+  tasks: [
+    {
+      id: "tr-6-1",
+      kind: "cmd",
+      title: "Force the mode and see the difference",
+      brief: `A partner's FTP transfer hangs after login. Write the curl command that uploads file.dat to ftp://partner.example.com/in/ as user payroll, forcing passive mode so you can rule the mode out.`,
+      hints: [
+        "--ftp-pasv forces passive.",
+        "-T uploads, -u sets the user.",
+      ],
+      check: (e) => {
+        const t = lwCmd(e.text), errs = [];
+        if (!/^curl\s/.test(t)) errs.push("Use curl.");
+        if (!/--ftp-pasv/.test(t)) errs.push("Force passive with --ftp-pasv.");
+        if (!/-u\s+payroll/.test(t)) errs.push("Authenticate as payroll with -u.");
+        if (!/-T\s+file\.dat|--upload-file\s+file\.dat/.test(t)) errs.push("Upload with -T file.dat.");
+        if (t.indexOf("ftp://partner.example.com/in/") < 0) errs.push("Target ftp://partner.example.com/in/.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "If this works and the active attempt does not, the firewall rule is the difference, not the account." };
+      },
+      solution: "curl --ftp-pasv -u payroll -T file.dat ftp://partner.example.com/in/",
+    },
+    {
+      id: "tr-6-2",
+      kind: "panel",
+      title: "Which rule is missing",
+      brief: "Three failures. Say what is blocked and which rule fixes it.",
+      panel: [
+        { key: "a", label: "Login and listing work, every upload hangs, we use passive mode", type: "select", options: ["Outbound access to the server's passive port range", "Inbound access from the server", "Port 22", "The certificate"] },
+        { key: "b", label: "Login and listing work, every upload hangs, we use active mode", type: "select", options: ["Outbound to the passive range", "Inbound access from the server to our data port", "SNI", "The account"] },
+        { key: "c", label: "The log shows 426 part way through a large file", type: "select", options: ["The data connection dropped mid transfer", "The password is wrong", "The file name is invalid", "The certificate expired"] },
+      ],
+      hints: [
+        "Passive puts the listening side on the server. Active puts it on the client.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "Outbound access to the server's passive port range") errs.push("Passive mode needs outbound access to the server's data range.");
+        if (p.b !== "Inbound access from the server to our data port") errs.push("Active mode needs the server to reach us inbound.");
+        if (p.c !== "The data connection dropped mid transfer") errs.push("426 is an aborted transfer, not an authentication failure.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+  ],
+};
+const lwTrCh7 = {
+  id: "tr-7",
+  title: "AS2: the MDN that never comes back",
+  summary: "You can tell a missing receipt from a failed one, and you know why resending with a new Message-ID creates a duplicate.",
+  lessons: [
+    {
+      h: "Three states, not two",
+      p: [
+        "An AS2 send has three outcomes, not two: the receipt says processed, the receipt says failed, or there is no receipt. The third one is the dangerous one, because the document may well have arrived. RFC 4130 gives you the headers to work with: Disposition-Notification-To asks for the receipt, Receipt-Delivery-Option gives the URL for an asynchronous one, and Message-ID is what makes a resend a duplicate rather than a new document.",
+      ],
+      bullets: [
+        "No receipt and a 200 response: the receiver accepted the HTTP call but has not told you it processed the document.",
+        "No receipt and a timeout: the message may or may not have arrived.",
+        "A failed disposition: the receiver processed the message and could not accept it, and the modifier and text say why.",
+      ],
+    },
+    {
+      h: "Where to look, in order",
+      p: [
+        "Check the send log for the response body and status. If the receipt was asynchronous, check whether anything arrived at the receipt URL, and whether that URL is reachable from the partner at all. Then check the partner's AS2 software, because a receipt that was never generated is their incident, and a receipt that was generated and not delivered is a network or URL problem.",
+      ],
+      warn: "Resending with a new Message-ID after a missing receipt is how one invoice becomes two. Resend with the same Message-ID, or confirm with the partner first.",
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "A send returns HTTP 200 and no receipt arrives. What is the state?",
+      options: ["Delivered and processed", "Failed", "Unknown: the document may have arrived", "Encrypted incorrectly"],
+      answer: 2,
+      why: "A 200 on the POST is not a receipt. Without the MDN the state is unknown.",
+    },
+    {
+      kind: "mcq",
+      prompt: "Which header carries the URL for an asynchronous receipt?",
+      options: ["Disposition-Notification-To", "Receipt-Delivery-Option", "AS2-To", "Message-ID"],
+      answer: 1,
+      why: "Receipt-Delivery-Option names the URL the receiver posts the MDN to.",
+    },
+    {
+      kind: "blank",
+      prompt: "Resending an AS2 message must reuse the same",
+      before: "Reuse the same",
+      after: "so the receiver can detect the duplicate.",
+      answers: ["message-id", "message id"],
+      why: "Message-ID is the duplicate key. A new one makes it a new document.",
+    },
+  ],
+  tasks: [
+    {
+      id: "tr-7-1",
+      kind: "panel",
+      title: "Read the evidence",
+      brief: "Four AS2 outcomes. Say what you know and what you do next.",
+      panel: [
+        { key: "a", label: "HTTP 200, response body is a disposition-notification saying processed", type: "select", options: ["Delivered and processed: close it", "Unknown: wait", "Failed: resend", "The certificate is wrong"] },
+        { key: "b", label: "HTTP 200, empty body, asynchronous receipt expected", type: "select", options: ["Delivered", "Check the receipt URL and whether the partner posted to it", "Resend with a new Message-ID", "Change the cipher"] },
+        { key: "c", label: "HTTP 500 from the partner's AS2 endpoint", type: "select", options: ["The document was processed", "The partner's server rejected the call: read their log before resending", "The receipt was lost", "The file is too large"] },
+        { key: "d", label: "Timeout, no response at all", type: "select", options: ["Delivered", "Unknown: confirm with the partner before any resend", "Failed, resend immediately", "Encrypted wrongly"] },
+      ],
+      hints: [
+        "Only a disposition tells you the document was processed.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "Delivered and processed: close it") errs.push("A processed disposition is the receipt. That is the end of it.");
+        if (p.b !== "Check the receipt URL and whether the partner posted to it") errs.push("An asynchronous receipt has its own destination to check.");
+        if (p.c !== "The partner's server rejected the call: read their log before resending") errs.push("A 500 is their server refusing the call. Their log has the reason.");
+        if (p.d !== "Unknown: confirm with the partner before any resend") errs.push("A timeout leaves the state unknown. Confirm before resending.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+    {
+      id: "tr-7-2",
+      kind: "cmd",
+      title: "Re-send without duplicating",
+      brief: `The partner confirms they never received the invoice, so a resend is right. Write the curl command that posts invoice.xml again to https://partner.example.com/as2 from OURID to THEIRID with the same Message-ID test-0001 and asks for a receipt.
+
+The point of the exercise is that the Message-ID is the one you used before.`,
+      hints: [
+        "Message-ID is a header, not a body field.",
+        "Keep the same value you sent the first time.",
+      ],
+      check: (e) => {
+        const t = lwCmd(e.text), errs = [];
+        if (!/^curl\s/.test(t)) errs.push("Use curl.");
+        if (!/Message-ID:\s*<?test-0001/i.test(t)) errs.push("Send the same Message-ID test-0001.");
+        if (!/AS2-From:\s*OURID/i.test(t) || !/AS2-To:\s*THEIRID/i.test(t)) errs.push("Keep AS2-From and AS2-To.");
+        if (!/--data-binary\s+@invoice\.xml/.test(t)) errs.push("Send invoice.xml as the body.");
+        if (t.indexOf("https://partner.example.com/as2") < 0) errs.push("Post to the same endpoint.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "Same Message-ID means the receiver can recognise it as the same document rather than a second one." };
+      },
+      solution: `curl -H "AS2-From: OURID" -H "AS2-To: THEIRID" -H "Message-ID: <test-0001>" -H "Content-Type: application/xml" -H "Disposition-Notification-To: as2@our.example.com" --data-binary @invoice.xml https://partner.example.com/as2`,
+    },
+  ],
+};
+
+const lwTrCh8 = {
+  id: "tr-8",
+  title: "Permissions and ownership that look like transfer failures",
+  summary: "You can tell a file permission failure from a transfer failure, and fix the one that is actually broken.",
+  lessons: [
+    {
+      h: "The transfer worked and the file is unreadable",
+      p: [
+        "A file that arrives and cannot be read by the process that needs it is not a transfer failure, and it will be reported as one. The bytes arrived; the permissions did not survive the trip, or the destination directory did not allow the write, or the account that writes is not the account that reads.",
+        "The three checks are the same on every system: the directory allows the write, the file is owned by the right user, and the mode lets that user read it. A file written by a service account with a restrictive umask is the most common version.",
+      ],
+    },
+    {
+      h: "The failures that look identical in a log",
+      bullets: [
+        "550 on a write, and the directory is not writable by the transfer account.",
+        "550 on a write, and the disk is full. Same reply, different fix.",
+        "The file arrives with the right name and the wrong owner, so the consumer cannot read it.",
+        "The file arrives with a umask that strips read from the group the consumer runs in.",
+        "The upload succeeds into a temporary name and the rename fails, so the final file never appears.",
+      ],
+      warn: "Check the receiving side before you restart anything. A restart does not change an owner or a umask.",
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "A file arrives but the consuming process cannot read it. What is it?",
+      options: ["A transfer failure", "A permission or ownership failure on the receiving side", "A network failure", "An encryption failure"],
+      answer: 1,
+      why: "The bytes arrived. The problem is who owns the file and what the mode allows.",
+    },
+    {
+      kind: "mcq",
+      prompt: "Two different causes produce the same 550 on a write. What are they?",
+      options: ["Wrong password and expired certificate", "No write permission on the directory, and no space left", "Wrong port and wrong host", "Wrong mode and wrong key"],
+      answer: 1,
+      why: "Both are refused writes and both report 550. The log line alone does not separate them.",
+    },
+    {
+      kind: "blank",
+      prompt: "The setting that decides the permissions a newly created file gets is the",
+      before: "The",
+      after: ".",
+      answers: ["umask"],
+      why: "The umask strips permissions from the default when a file is created.",
+    },
+  ],
+  tasks: [
+    {
+      id: "tr-8-1",
+      kind: "panel",
+      title: "Transfer or permission",
+      brief: "Four reports. Say whether the transfer worked, and what you check first.",
+      panel: [
+        { key: "a", label: "The log says transfer complete, the consumer says file not found", type: "select", options: ["Select one", "The file landed in a different directory or under a temporary name", "The transfer failed", "The password is wrong", "The certificate expired"] },
+        { key: "b", label: "The log says 550 on upload, the directory exists", type: "select", options: ["Select one", "The transfer account cannot write there, or the disk is full", "The host key changed", "The cipher is unsupported", "The SNI is missing"] },
+        { key: "c", label: "The file exists with the right size and the consumer gets permission denied", type: "select", options: ["Select one", "The owner or mode does not let the consumer read it", "The transfer corrupted it", "The password is wrong", "The file is encrypted"] },
+        { key: "d", label: "The file appears for a second and then vanishes", type: "select", options: ["Select one", "A temporary name was renamed, or a post-transfer action moved it", "The transfer failed twice", "The disk is full", "The certificate expired"] },
+      ],
+      hints: [
+        "Read the receiving side before you restart anything.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.a !== "The file landed in a different directory or under a temporary name") errs.push("Complete but not found is a path or temporary name problem.");
+        if (p.b !== "The transfer account cannot write there, or the disk is full") errs.push("550 on a write is permission or space.");
+        if (p.c !== "The owner or mode does not let the consumer read it") errs.push("Right size and permission denied is ownership or mode.");
+        if (p.d !== "A temporary name was renamed, or a post-transfer action moved it") errs.push("A file that appears and vanishes is a rename or a post-transfer action.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+    {
+      id: "tr-8-2",
+      kind: "cmd",
+      title: "Check the receiving side",
+      brief: `A file arrives at /data/in and the consumer, running as user appsvc, gets permission denied. You are on the receiving server as a user who can look.
+
+Write the two commands that show the file's owner and mode, and the directory's permissions.`,
+      hints: [
+        "ls -l shows owner, group and mode.",
+        "ls -ld shows a directory's own permissions rather than its contents.",
+      ],
+      check: (e) => {
+        const lines = lwLines(e.text), errs = [];
+        if (lines.length < 2) return { pass: false, errors: ["Two commands, one per line."] };
+        if (!/^ls\s+-l\s+\/data\/in\/?/.test(lines[0]) && !/^ls\s+-l\s+\/data\/in\/\S+/.test(lines[0])) errs.push("The first lists the file with ls -l.");
+        if (!/^ls\s+-ld\s+\/data\/in\/?/.test(lines[1])) errs.push("The second shows the directory itself with ls -ld /data/in.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "Owner, group and mode for the file and for the directory. That is the whole diagnosis." };
+      },
+      solution: `ls -l /data/in/
+ls -ld /data/in`,
+    },
+  ],
+};
+
+const lwTrCh9 = {
+  id: "tr-9",
+  title: "Incident: it worked yesterday",
+  summary: "You can work an overnight failure end to end: what changed, what the evidence is, and what you change so it does not come back.",
+  lessons: [
+    {
+      h: "Nothing changed, and something changed",
+      p: [
+        "A transfer that worked for a year fails at 02:10. The partner says nothing changed, and from their side that is usually true. The change is almost always one of five things: a certificate expired, a key was rotated, a password was changed, a firewall rule or port range moved, or a file arrived with different ownership or a different name.",
+        "The first question is not what broke, it is what is different from yesterday. Certificates have dates, keys have fingerprints, firewall changes have tickets, and file names have patterns.",
+      ],
+    },
+    {
+      h: "The order that works",
+      bullets: [
+        "Read the failure and classify it: connection, negotiation, authentication, or the file itself.",
+        "Compare with the last successful run: same host, same port, same account, same path.",
+        "Check the dated things first: certificate validity, key fingerprint, password expiry.",
+        "Prove the failing step in isolation with one command rather than re-running the whole job.",
+        "Change one thing, re-test, and write down what it was.",
+      ],
+      warn: "Re-running the job repeatedly to see if it fixes itself is how a duplicate file gets delivered. Fix, then run once.",
+    },
+  ],
+  quizzes: [
+    {
+      kind: "mcq",
+      prompt: "Which is the first question on a transfer that worked yesterday?",
+      options: ["Who is on call", "What is different from the last successful run", "How big the file is", "Which protocol it uses"],
+      answer: 1,
+      why: "Compare with the last success. The difference is the incident.",
+    },
+    {
+      kind: "mcq",
+      prompt: "Which of these expires without anyone changing anything?",
+      options: ["The password", "The certificate", "The firewall rule", "The file name"],
+      answer: 1,
+      why: "Certificates expire on a date. That is why they are the first dated thing to check.",
+    },
+    {
+      kind: "blank",
+      prompt: "To prove a failing step without re-running the whole job, test it with one",
+      before: "one",
+      after: ".",
+      answers: ["command"],
+      why: "One command isolates the step. A re-run moves files.",
+    },
+  ],
+  tasks: [
+    {
+      id: "tr-9-1",
+      kind: "panel",
+      title: "Work the incident",
+      brief: "The 02:10 SFTP push failed with \"Permission denied (publickey)\". It worked yesterday. Pick the cause, the evidence and the fix.",
+      panel: [
+        { key: "cause", label: "Most likely cause", type: "select", options: ["Select one", "The key was rotated or the account's authorised key changed", "The certificate expired", "The passive range closed", "The file name changed"] },
+        { key: "evidence", label: "What proves it", type: "select", options: ["Select one", "The key fingerprint the server now accepts, compared with ours", "The file size", "The partner's firewall log", "The DNS record"] },
+        { key: "fix", label: "The fix", type: "select", options: ["Select one", "Install the current public key for that account and re-test once", "Add -o StrictHostKeyChecking=no", "Switch to password authentication", "Re-run the job until it works"] },
+      ],
+      hints: [
+        "Permission denied (publickey) is authentication, after the host key was accepted.",
+        "The key that matters is the public one in the server's authorised keys for that account.",
+      ],
+      check: (e) => {
+        const p = e.panel, errs = [];
+        if (p.cause !== "The key was rotated or the account's authorised key changed") errs.push("A publickey denial that worked yesterday is the key or the account's authorised list.");
+        if (p.evidence !== "The key fingerprint the server now accepts, compared with ours") errs.push("Compare fingerprints. That is the evidence.");
+        if (p.fix !== "Install the current public key for that account and re-test once") errs.push("Install the current public key and test once. Do not weaken the check or loop the job.");
+        return { pass: errs.length === 0, errors: errs };
+      },
+    },
+    {
+      id: "tr-9-2",
+      kind: "cmd",
+      title: "Prove the failing step",
+      brief: `The job fails on authentication. Before you change anything, prove which key the server accepts by testing the session on its own.
+
+Write the command that connects as partner@partner.example.com using partner_key, at the highest verbosity, without opening a shell.`,
+      note: "-N keeps the session open without a command, and -T disables the pseudo-terminal. Either avoids starting an interactive shell.",
+      hints: [
+        "Test the session, not the file transfer.",
+        "The identity file is -i, verbosity is -vvv.",
+      ],
+      check: (e) => {
+        const t = lwCmd(e.text), errs = [];
+        if (!/^ssh\s/.test(t)) errs.push("Use ssh.");
+        if (!/-i\s*partner_key/.test(t)) errs.push("Select the key with -i partner_key.");
+        if (!/-vvv\b/.test(t)) errs.push("Use -vvv so the accepted key is printed.");
+        if (!/-N\b|-T\b/.test(t)) errs.push("Add -N or -T so no interactive shell is started.");
+        if (t.indexOf("partner@partner.example.com") < 0) errs.push("Connect as partner@partner.example.com.");
+        return { pass: errs.length === 0, errors: errs, output: errs.length ? undefined : "The verbose output prints which key the server offered and accepted, which is the evidence the note needs." };
+      },
+      solution: "ssh -vvv -i partner_key -T partner@partner.example.com",
+    },
+  ],
+};
+
+const lwTroubleshooting = {
+  id: "troubleshooting",
+  name: "Configuration and troubleshooting",
+  short: "Troubleshooting",
+  tagline: "Onboard · break · fix",
+  blurb: "Configure a partner end to end and then break it: handshakes, host keys, key formats and permissions, cipher negotiation, certificates, FTP passive mode, AS2 receipts, and the ownership problems that get reported as transfer failures.",
+  chapters: [lwTrCh1, lwTrCh2, lwTrCh3, lwTrCh4, lwTrCh5, lwTrCh6, lwTrCh7, lwTrCh8, lwTrCh9],
+  sources: [
+    { label: "OpenSSH ssh(1) manual (verbose levels, -i, -p, -o)", url: "https://man.openbsd.org/ssh" },
+    { label: "OpenSSH ssh-keygen(1) manual (-R, -F, -y, -p, -l, -m, -e, -i, -Q)", url: "https://man.openbsd.org/ssh-keygen" },
+    { label: "OpenSSH sftp(1) manual (-b, -P, -i, -v)", url: "https://man.openbsd.org/sftp" },
+    { label: "OpenSSH ssh-keyscan(1) manual", url: "https://man.openbsd.org/ssh-keyscan" },
+    { label: "RFC 4253: SSH Transport Layer Protocol (key exchange, host key, algorithms)", url: "https://www.rfc-editor.org/rfc/rfc4253.txt" },
+    { label: "RFC 4252: SSH Authentication Protocol", url: "https://www.rfc-editor.org/rfc/rfc4252.txt" },
+    { label: "RFC 959: File Transfer Protocol (reply codes, active and passive data connections)", url: "https://www.rfc-editor.org/rfc/rfc959.txt" },
+    { label: "RFC 4217: Securing FTP with TLS (AUTH TLS, PBSZ, PROT, CCC)", url: "https://www.rfc-editor.org/rfc/rfc4217.txt" },
+    { label: "RFC 4130: AS2 (headers, MDN, dispositions)", url: "https://www.rfc-editor.org/rfc/rfc4130.txt" },
+    { label: "OpenSSL s_client documentation", url: "https://docs.openssl.org/3.0/man1/openssl-s_client/" },
+    { label: "OpenSSL x509 documentation (-dates, -checkend, -subject, -issuer)", url: "https://docs.openssl.org/3.0/man1/openssl-x509/" },
+    { label: "OpenSSL verify documentation (-CAfile, -untrusted, -purpose)", url: "https://docs.openssl.org/3.0/man1/openssl-verify/" },
+    { label: "curl manual page (-T, --cacert, --cert, --key, --ftp-pasv, --ftp-port, -H)", url: "https://curl.se/docs/manpage.html" },
+  ],
+};
+dn.push(lwProtocols, lwTroubleshooting);
+if (typeof module !== "undefined" && module.exports && module.exports.courses) {
+  module.exports.courses = module.exports.courses.concat([lwProtocols, lwTroubleshooting]);
+  module.exports.lwProtocols = lwProtocols;
+  module.exports.lwTroubleshooting = lwTroubleshooting;
+}
+
 function xl(){var e,t,n,s;try{const r=localStorage.getItem(di);if(!r)return{passed:{},lastChapter:{},at:{},updated:new Date().toISOString()};const o=JSON.parse(r);return{passed:(e=o.passed)!=null?e:{},lastChapter:(t=o.lastChapter)!=null?t:{},at:(n=o.at)!=null?n:{},updated:(s=o.updated)!=null?s:""}}catch{return{passed:{},lastChapter:{},at:{},updated:""}}}function em(){const[e,t]=F.useState(()=>xl());F.useEffect(()=>{const a=l=>{l.key===di&&t(xl())};return window.addEventListener("storage",a),()=>window.removeEventListener("storage",a)},[]);const n=F.useCallback(a=>{a.updated=new Date().toISOString();try{localStorage.setItem(di,JSON.stringify(a))}catch{}t(a)},[]),s=F.useCallback((a,l,u)=>{const y={...e,passed:{...e.passed,[a]:!0},lastChapter:{...e.lastChapter,[l]:u}};n(y)},[e,n]),r=F.useCallback((a,l)=>{e.lastChapter[a]!==l&&n({...e,lastChapter:{...e.lastChapter,[a]:l}})},[e,n]),o=F.useCallback((a,l)=>{e.at[a]!==l&&n({...e,at:{...e.at,[a]:l}})},[e,n]),i=F.useCallback(()=>n({passed:{},lastChapter:{},at:{},updated:""}),[n]);return{progress:e,pass:s,visit:r,mark:o,reset:i}}function tm(e){var i;const t=[];e.lessons.forEach((a,l)=>{a.p&&a.p.length?a.p.forEach((u,y)=>{t.push({t:"teach",id:`${e.id}-t${l}-${y}`,h:y===0?a.h:void 0,p:[u]})}):(a.h||a.bullets)&&t.push({t:"teach",id:`${e.id}-t${l}`,h:a.h,bullets:a.bullets}),a.bullets&&a.p&&a.p.length&&t.push({t:"teach",id:`${e.id}-b${l}`,bullets:a.bullets}),a.code&&t.push({t:"teach",id:`${e.id}-c${l}`,code:a.code}),a.warn&&t.push({t:"teach",id:`${e.id}-w${l}`,warn:a.warn})});const n=(i=e.quizzes)!=null?i:[],s=[],r=Math.max(1,Math.ceil(t.length/(n.length+1)));let o=0;for(t.forEach((a,l)=>{s.push(a),(l+1)%r===0&&o<n.length&&(s.push({t:"quiz",id:`${e.id}-q${o}`,q:n[o]}),o++)});o<n.length;)s.push({t:"quiz",id:`${e.id}-q${o}`,q:n[o]}),o++;return e.tasks.forEach(a=>s.push({t:"task",id:a.id,task:a})),s}function ci(e,t){return e.tasks.length>0&&e.tasks.every(n=>t[n.id])}function zd(e,t,n){return t===0?!0:ci(e.chapters[t-1],n)}function Qs(e,t){const n=e.chapters.reduce((r,o)=>r+o.tasks.length,0),s=e.chapters.reduce((r,o)=>r+o.tasks.filter(i=>t[i.id]).length,0);return{total:n,done:s}}function nm(e={}){var n,s,r,o,i,a,l,u,y,m,v,h,w,S,T,d,c,f,k,P,C,x;const t={node:(n=e.node)!=null?n:"cd.node1",nodes:(s=e.nodes)!=null?s:["cd.node1","cd.node2","cd.node3"],user:(r=e.user)!=null?r:"ndmuser",cwd:"/home/ndm",files:{...(o=e.files)!=null?o:{}},dataFiles:{...(i=e.dataFiles)!=null?i:{}},commands:{"/usr/local/bin/precheck.sh":0,"/usr/local/bin/validate.sh":0,...(a=e.commands)!=null?a:{}},processes:[],completed:[],stats:[...(l=e.stats)!=null?l:[]],next:100,clock:34860};for(const b of(u=e.processes)!=null?u:[])t.processes.push({pname:(y=b.pname)!=null?y:"PROC",pnumber:(m=b.pnumber)!=null?m:t.next++,user:(v=b.user)!=null?v:t.user,submitterNode:(h=b.submitterNode)!=null?h:t.node,pnode:(w=b.pnode)!=null?w:t.node,snode:(S=b.snode)!=null?S:"cd.node2",queue:(T=b.queue)!=null?T:"WAIT",status:(d=b.status)!=null?d:"WS",prty:(c=b.prty)!=null?c:10,klass:(f=b.klass)!=null?f:"1",retain:(k=b.retain)!=null?k:"NO",message:(P=b.message)!=null?P:"",submitTime:(C=b.submitTime)!=null?C:"09:12:04",steps:(x=b.steps)!=null?x:[]});return t}const Hd=e=>{e.clock+=7;const t=Math.floor(e.clock/3600)%24,n=Math.floor(e.clock/60)%60,s=e.clock%60;return[t,n,s].map(r=>String(r).padStart(2,"0")).join(":")},Y=e=>({kind:"out",text:e}),xe=e=>({kind:"err",text:e});function gt(e,t){return t.startsWith("/")?t:(e.cwd.endsWith("/")?e.cwd:e.cwd+"/")+t}function sm(e){const t="===================================================================================",n=e.map(s=>`${s.pname.padEnd(9)}${String(s.pnumber).padEnd(7)}${s.user.padEnd(9)}${s.submitterNode.padEnd(17)}${s.queue.padEnd(13)}${s.status}`);return[t,"                            SELECT PROCESS",t,"PROCESS NAME NUMBER USER     SUBMITTER NODE   QUEUE        STATUS","-----------------------------------------------------------------------------------",...n.length?n:["(no processes match the selection criteria)"],t].join(`
 `)}function go(e){const t=n=>n.padEnd(16);return["===================================================================================","             SELECT PROCESS","===================================================================================",`Process Name    => ${t(e.pname)}Class         => ${e.klass}`,`Process Number  => ${t(String(e.pnumber))}Priority      => ${e.prty}`,`Submitter Node  => ${t(e.submitterNode)}PNODE         => ${e.pnode}`,`Submitter       => ${t(e.user)}SNODE         => ${e.snode}`,`Retain Process  => ${t(e.retain.toLowerCase())}Header Type   => p`,"",`Submit Time     => ${e.submitTime}         Schedule Time =>`,"Submit Date     => 12/27/2026       Schedule Date =>","",`Queue           => ${e.queue}`,`Process Status  => ${e.status}`,`Message Text    => ${e.message}`,"-----------------------------------------------------------------------------------"].join(`
 `)}function J(e,t){const s=new RegExp(t+"\\s*=\\s*([^\\s;]+)","i").exec(e);return s?s[1]:void 0}function qd(e,t,n,s){var u,y,m,v,h,w,S,T,d,c,f,k,P,C,x,b,D,g,I,_,L,Z,De,Ee,ut;const{ctx:r}=ia(t),o=(y=(u=r.process)==null?void 0:u.values)!=null?y:{},a={pname:((v=(m=r.statements[0])==null?void 0:m.label)!=null?v:n).toUpperCase().slice(0,8),pnumber:e.next++,user:e.user,submitterNode:e.node,pnode:e.node,snode:((w=(h=s.snode)!=null?h:o.SNODE)!=null?w:"cd.node2").toUpperCase(),queue:"WAIT",status:"WS",prty:Number((S=o.PRTY)!=null?S:10)||10,klass:(T=o.CLASS)!=null?T:"1",retain:(c=(d=s.retain)!=null?d:o.RETAIN)!=null?c:"NO",message:"",submitTime:Hd(e),steps:[]};if(!e.nodes.map(O=>O.toUpperCase()).includes(a.snode))return a.queue="HOLD",a.status="HE",a.message=`Session failed: ${a.snode} is not a defined remote node in the netmap. CC=0008.`,a;const l=((k=(f=s.hold)!=null?f:o.HOLD)!=null?k:"NO").toUpperCase();if(l==="YES"||l==="CALL")return a.queue="HOLD",a.status=l==="YES"?"HI":"HC",a.message=l==="YES"?"Held initially (HOLD=YES)":"Held for call (HOLD=CALL)",a;a.queue="EXEC",a.status="EX";for(const O of r.statements){if(!["COPY","RUN TASK","RUN JOB","SUBMIT"].includes(O.keyword))continue;const R=(P=O.label)!=null?P:"";if(O.keyword==="COPY"){const N=r.copies.find(Cn=>Cn.line===O.line),W=(x=(C=N==null?void 0:N.from.values.FILE)!=null?C:N==null?void 0:N.from.values.DSN)!=null?x:"",H=(D=(b=N==null?void 0:N.to.values.FILE)!=null?b:N==null?void 0:N.to.values.DSN)!=null?D:"",Rt=e.dataFiles[gt(e,W)],Ze=(g=N==null?void 0:N.disp)!=null?g:"new";if(!Rt)return a.steps.push({label:R,stmt:"COPY",cc:8,msg:`Source file ${W} not found`}),a.queue="HOLD",a.status="HE",a.message=`COPY step failed: source file ${W} does not exist on the FROM node. CC=0008.`,a;if(Ze==="new"&&e.dataFiles[gt(e,H)])return a.steps.push({label:R,stmt:"COPY",cc:8,msg:`Destination file ${H} exists and DISP=NEW`}),a.queue="HOLD",a.status="HE",a.message=`COPY step failed: destination ${H} already exists and the TO group says DISP=NEW. CC=0008.`,a;e.dataFiles[gt(e,H)]={size:Rt.size},a.steps.push({label:R,stmt:"COPY",cc:0,msg:`${W} -> ${H}`})}if(O.keyword==="RUN TASK"){const N=(_=(I=/PGM\s*=\s*([^\s)]+)/i.exec(O.params))==null?void 0:I[1])!=null?_:"",W=(L=e.commands[gt(e,N)])!=null?L:0;if(a.steps.push({label:R,stmt:"RUN TASK",cc:W,msg:`${N} exit status ${W}`}),W!==0)return a.queue="HOLD",a.status="HE",a.message=`RUN TASK step returned ${W} from ${N}. The rest of the process did not run.`,a}if(O.keyword==="RUN JOB"){const N=(De=(Z=/SYSOPTS\s*=\s*"([^"]*)"/i.exec(O.params))==null?void 0:Z[1])!=null?De:"";a.steps.push({label:R,stmt:"RUN JOB",cc:0,msg:`submitted: ${N}`})}if(O.keyword==="SUBMIT"){const N=(ut=(Ee=/FILE\s*=\s*([^\s)]+)/i.exec(O.params))==null?void 0:Ee[1])!=null?ut:"";a.steps.push({label:R,stmt:"SUBMIT",cc:e.files[gt(e,N)]?0:8,msg:N})}}return a.status="TC",a.message="Completed normally",a}function Gd(e,t){const n=t.status==="HE";e.stats.push({pname:t.pname,pnumber:t.pnumber,start:t.submitTime,stop:Hd(e),cc:n?8:0,srcfile:"",destfile:"",detail:n?t.message:"Process completed"}),t.retain==="YES"?(t.queue="WAIT",t.status="PR",e.processes.push(t)):e.completed.push(t)}function rm(e,t,n={}){var a;const s=gt(e,t),r=e.files[s];if(r===void 0)return[xe(`File ${t} not found.`)];const{errors:o}=ia(r);if(o.length)return[xe(`The process file was rejected: ${o[0]}`)];const i=qd(e,r,(a=t.split("/").pop())!=null?a:"PROC",n);return i.queue==="EXEC"&&i.status==="TC"?(Gd(e,i),[Y(`Process ${i.pname} submitted, process number ${i.pnumber}.`),Y(`Process ${i.pname} completed. CC=0000.`)]):(e.processes.push(i),[Y(`Process ${i.pname} submitted, process number ${i.pnumber}.`),Y(`Process ${i.pname} is ${i.status} (${i.queue}). ${i.message}`)])}function om(e,t){var a,l,u,y,m,v,h,w;const n=t.trim().replace(/;\s*$/,"");if(!n)return[];const[s,...r]=n.split(/\s+/),o=r.join(" "),i=s.toLowerCase();if(i==="help"||i==="?")return[Y(["Commands available in this simulator:","  submit file=<path> [hold=yes|no] [retain=yes|no] [snode=<node>]","  select process [pnumber=n | pname=x] [detail=yes|no]","  select statistics [pname=x] [ccode=eq|ge|gt|le|lt|ne nn]","  change process pnumber=n [hold=yes|no] [prty=n] [retain=yes|no] [newsnode=<node>]","  delete process pnumber=n","  flush process pnumber=n","  view process pnumber=n","  ls [path]   cat <path>   pwd   history   clear"].join(`
@@ -5317,7 +7171,7 @@ function xl(){var e,t,n,s;try{const r=localStorage.getItem(di);if(!r)return{pass
 `))]:[Y("No statistics records match the selection criteria.")]}const T=(u=J(o,"pnumber"))!=null?u:J(o,"pnum"),d=J(o,"pname"),c=((y=J(o,"detail"))!=null?y:"no").toLowerCase()==="yes";let f=e.processes;return T&&(f=f.filter(k=>k.pnumber===Number(T))),d&&(f=f.filter(k=>k.pname.toLowerCase()===d.toLowerCase())),f.length?c&&f.length===1?[Y(go(f[0]))]:[Y(sm(f))]:[Y("No processes match the selection criteria in the TCQ.")]}if(i==="cha"||i==="change"){const S=Number((m=J(o,"pnumber"))!=null?m:J(o,"pnum")),T=e.processes.find(C=>C.pnumber===S);if(!T)return[xe(`No process ${S} in the TCQ. Use select process to find the number.`)];if(T.queue==="EXEC")return[xe(`Process ${S} is executing. change process works on a process that is not executing; flush process removes an executing one.`)];const d=J(o,"hold"),c=J(o,"prty"),f=J(o,"retain"),k=J(o,"newsnode"),P=[];if(d!==void 0){const C=d.toLowerCase();if(C==="no")T.queue="WAIT",T.status="WS",T.message="Released by change process",P.push("hold=no");else if(C==="yes")T.queue="HOLD",T.status="HI",P.push("hold=yes");else if(C==="call")T.queue="HOLD",T.status="HC",P.push("hold=call");else return[xe("hold must be yes, no or call.")]}if(c!==void 0&&(T.prty=Number(c),P.push(`prty=${c}`)),f!==void 0&&(T.retain=f.toUpperCase(),P.push(`retain=${f}`)),k!==void 0&&(T.snode=k.toUpperCase(),P.push(`newsnode=${k}`)),!P.length)return[xe("change process needs at least one parameter to change: hold, prty, retain or newsnode.")];if(T.status==="WS"&&T.queue==="WAIT"){const C=Object.values(e.files).find(x=>x.toUpperCase().includes(T.pname));if(C){const x=qd(e,C,T.pname,{retain:T.retain,hold:"NO"});return x.pnumber=T.pnumber,e.processes=e.processes.filter(b=>b.pnumber!==T.pnumber),x.status==="TC"?(Gd(e,x),[Y(`Process ${T.pnumber} changed: ${P.join(" ")}.`),Y(`Process ${T.pname} completed. CC=0000.`)]):(e.processes.push(x),[Y(`Process ${T.pnumber} changed: ${P.join(" ")}.`),Y(`Process ${T.pname} is ${x.status} (${x.queue}). ${x.message}`)])}}return[Y(`Process ${T.pnumber} changed: ${P.join(" ")}. Status ${T.status}.`)]}if(i==="del"||i==="delete"){const S=Number((v=J(o,"pnumber"))!=null?v:J(o,"pnum")),T=e.processes.find(d=>d.pnumber===S);return T?T.queue==="EXEC"?[xe(`Process ${S} is executing. delete process removes a nonexecuting process only.`)]:(e.processes=e.processes.filter(d=>d.pnumber!==S),[Y(`Process ${S} deleted from the TCQ.`)]):[xe(`No process ${S} in the TCQ.`)]}if(i==="flush"){const S=Number((h=J(o,"pnumber"))!=null?h:J(o,"pnum"));return e.processes.find(d=>d.pnumber===S)?(e.processes=e.processes.filter(d=>d.pnumber!==S),[Y(`Process ${S} flushed.`)]):[xe(`No process ${S} in the TCQ.`)]}if(i==="view"){const S=Number((w=J(o,"pnumber"))!=null?w:J(o,"pnum")),T=e.processes.find(d=>d.pnumber===S);return T?[Y(go(T)),Y(T.steps.map(d=>`  ${d.label.padEnd(9)}${d.stmt.padEnd(10)}CC=${String(d.cc).padStart(4,"0")}  ${d.msg}`).join(`
 `)||"  (no steps recorded)")]:[xe(`No process ${S} in the TCQ.`)]}return[xe(`"${s}" is not a Connect:Direct command in this simulator. Type help.`)]}function im(e={}){var r,o,i,a,l,u;const t=((r=e.users)!=null?r:[{name:"svc_acme",home:"/Acme/inbound",groups:["Acme Inbound"],password:"Welcome1",role:"user"},{name:"opsadmin",home:"/",groups:[],password:"OpsAdmin#22",role:"admin"}]).map(y=>{var m,v,h,w,S,T;return{name:(m=y.name)!=null?m:"user",home:(v=y.home)!=null?v:"/",groups:(h=y.groups)!=null?h:[],status:(w=y.status)!=null?w:"active",role:(S=y.role)!=null?S:"user",password:(T=y.password)!=null?T:"Welcome1"}}),n=(o=e.groups)!=null?o:[{name:"Acme Inbound",members:["svc_acme"]}],s=(i=e.folders)!=null?i:[{path:"/",owner:"opsadmin",inherit:!0,behavior:"override",perms:{"g:Acme Inbound":["Read","Subs"]}},{path:"/Acme",owner:"opsadmin",inherit:!0,behavior:"override",perms:{"g:Acme Inbound":["Read","Subs"]}},{path:"/Acme/inbound",owner:"svc_acme",inherit:!0,behavior:"override",perms:{"g:Acme Inbound":["Read","Write","Subs"]}},{path:"/Acme/outbound",owner:"opsadmin",inherit:!0,behavior:"override",perms:{"g:Acme Inbound":["Read"]}}];return{host:(a=e.host)!=null?a:"moveit.acme.example",users:t,groups:n,folders:s,tasks:(l=e.tasks)!=null?l:[],files:(u=e.files)!=null?u:{"/Acme/inbound":["orders_20261227.csv","orders_20261226.csv","readme.txt"],"/Acme/outbound":["invoice_88123.xml"],"/":[]},cwd:"/",loggedIn:!1}}function Kt(e,t,n){var i;const s=e.users.find(a=>a.name===t);if(!s)return[];if(s.role==="admin"||s.role==="sysadmin")return["Read","Write","Delete","Admin","Subs"];const r=n==="/"?["/"]:["/"].concat(n.split("/").filter(Boolean).map((a,l,u)=>"/"+u.slice(0,l+1).join("/"))),o=new Set;for(const a of r){const l=e.folders.find(v=>v.path===a);if(!l)continue;const u=(i=l.perms[t])!=null?i:[],y=s.groups.flatMap(v=>{var h;return(h=l.perms["g:"+v])!=null?h:[]}),m=[...u,...y];if(l.behavior==="override"?(o.clear(),m.forEach(v=>o.add(v))):m.forEach(v=>o.add(v)),!l.inherit&&a!==n)break}return[...o]}const Pe=e=>({kind:"out",text:e}),oe=e=>({kind:"err",text:e});function Qt(e,t){return t.startsWith("/")?t:(e.cwd==="/"?"":e.cwd)+"/"+t}function Ln(e){const t=e.split("/").filter(Boolean);return t.pop(),"/"+t.join("/")}function am(e,t){var l,u,y,m,v;const n=t.trim();if(!n)return[];const[s,...r]=n.split(/\s+/),o=s.toLowerCase(),i=r.join(" ");if(o==="open"||o==="connect")return i&&i!==e.host?[oe(`421 Service not available: ${i} is not this server.`)]:[Pe(`220 ${e.host} MOVEit Transfer ready.`),Pe("Name:")];if(o==="quit"||o==="bye"||o==="exit")return e.loggedIn=!1,[Pe("221 Goodbye.")];if(!e.loggedIn&&o!=="help"){const h=e.users.find(w=>w.name===i.split(/\s+/)[0]);return o==="login"||o==="user"?h?h.status==="disabled"?[oe(`530 Account ${h.name} is disabled. Contact the administrator.`)]:h.status==="expired"?[oe(`530 Account ${h.name} expired on 12/20/2026.`)]:(e.user=h.name,e.cwd=h.home,e.loggedIn=!0,[Pe(`331 Password required for ${h.name}.`),Pe(`230 User ${h.name} logged in. Home folder ${h.home}.`)]):[oe(`530 Login incorrect: no such user ${i}.`)]:[oe("530 Not logged in. Use: login <username> <password>")]}const a=e.users.find(h=>h.name===e.user);if(o==="help")return[Pe(["Session commands in this simulator:","  open [host]   login <user> <password>   quit","  pwd   ls [path]   cd <path>   mkdir <path>","  put <local> <remote>   get <remote> [local]   rm <path>","  quote SITE <command>   help"].join(`
 `))];if(o==="pwd")return[Pe(e.cwd)];if(o==="cd"){const h=Qt(e,i||"/");return e.folders.some(w=>w.path===h)?Kt(e,a.name,h).includes("Read")?(e.cwd=h,[Pe(`250 Directory changed to ${h}.`)]):[oe(`550 ${h}: Access denied.`)]:[oe(`550 ${h}: No such folder.`)]}if(o==="ls"||o==="dir"){const h=Qt(e,i||e.cwd),w=Kt(e,a.name,h);if(!e.folders.some(d=>d.path===h))return[oe(`550 ${h}: No such folder.`)];if(!w.includes("Read")&&!w.includes("Admin"))return[oe(`550 ${h}: Access denied.`)];const S=(l=e.files[h])!=null?l:[],T=e.folders.filter(d=>Ln(d.path)===h).map(d=>d.path.split("/").pop()+"/");return[Pe([...T,...S].join(`
-`)||"(empty folder)")]}if(o==="mkdir"){const h=Qt(e,i),w=Ln(h);return Kt(e,a.name,w).includes("Subs")?e.folders.some(T=>T.path===h)?[oe(`550 ${h}: Already exists.`)]:(e.folders.push({path:h,owner:a.name,inherit:!0,behavior:"override",perms:{}}),[Pe(`257 "${h}" created.`)]):[oe(`550 ${h}: Not allowed to add a new folder. The user needs Subs permission on ${w}.`)]}if(o==="put"||o==="mput"){const h=i.split(/\s+/).filter(Boolean),w=h[0],S=(u=h[1])!=null?u:(e.cwd==="/"?"/":e.cwd+"/")+(w!=null?w:"").split("/").pop();if(!w)return[oe("Usage: put <local file> [remote path]")];const T=Qt(e,S),d=e.folders.some(k=>k.path===T)?T:Ln(T),c=d===T?w.split("/").pop():T.split("/").pop();return Kt(e,a.name,d).includes("Write")?(e.files[d]=[...(y=e.files[d])!=null?y:[],c],[Pe(`226 Transfer complete. ${c} stored in ${d}.`)]):[oe(`550 ${T}: Access denied. Write permission is required on ${d}.`)]}if(o==="get"){const[h,w]=i.split(/\s+/),S=Qt(e,h!=null?h:""),T=Ln(S),d=S.split("/").pop();return((m=e.files[T])!=null?m:[]).includes(d)?Kt(e,a.name,T).includes("Read")?[Pe(`226 Transfer complete. ${d} retrieved to ${w!=null?w:d}.`)]:[oe(`550 ${h}: Access denied.`)]:[oe(`550 ${h}: No such file.`)]}if(o==="rm"||o==="delete"){const h=Qt(e,i),w=Ln(h),S=h.split("/").pop();return((v=e.files[w])!=null?v:[]).includes(S)?Kt(e,a.name,w).includes("Delete")?(e.files[w]=e.files[w].filter(T=>T!==S),[Pe(`250 ${S} deleted.`)]):[oe(`550 ${i}: Access denied. Delete permission is required on ${w}.`)]:[oe(`550 ${i}: No such file.`)]}return[oe(`502 Command "${s}" not implemented in this simulator. Type help.`)]}const lm={process:"Process editor",bpml:"BPML editor",job:"Job definition (JSON)",console:"Simulated console",panel:"Admin panel"};function Cl(e){const t={};for(const n of e)n.type==="multi"?t[n.key]=[]:n.type==="select"?t[n.key]=n.options[0]:t[n.key]="";return t}function um({task:e,passed:t,onPass:n}){var C,x,b,D;const[s,r]=F.useState((C=e.starter)!=null?C:""),[o,i]=F.useState(()=>{var g;return Cl((g=e.panel)!=null?g:[])}),[a,l]=F.useState([]),[u,y]=F.useState(null),[m,v]=F.useState(0),[h,w]=F.useState(!1),[S,T]=F.useState(0),d=F.useRef(null);F.useEffect(()=>{d.current=null},[e.id]);const c=()=>{var I,_;if(d.current)return d.current;const g=e.console;return d.current=lwInitHost(g==null?void 0:g.engine,(I=g.seed)!=null?I:{}),d.current},f=g=>{var L;const I=c(),_=lwRunCommand((L=e.console)==null?void 0:L.engine,I,g);l(Z=>[...Z,{kind:"in",text:g},..._])},k=()=>{var _;const g={text:s,console:a,panel:o,host:(_=d.current)!=null?_:void 0},I=e.check(g);y(I),T(L=>L+1),I.pass&&n()},P=()=>{var g,I;r((g=e.starter)!=null?g:""),i(Cl((I=e.panel)!=null?I:[])),l([]),y(null),d.current=null};return p.jsxs("article",{className:"task"+(t?" passed":""),id:e.id,children:[p.jsxs("div",{className:"task-head",children:[p.jsx("span",{className:"chip kind",children:lm[e.kind]}),p.jsx("h3",{children:e.title}),p.jsx("span",{style:{flex:1}}),t&&p.jsx("span",{className:"chip ok",children:"passed"})]}),p.jsx("p",{className:"brief",style:{whiteSpace:"pre-wrap"},children:e.brief}),e.note&&p.jsx("p",{className:"note",children:e.note}),(e.kind==="process"||e.kind==="bpml"||e.kind==="job")&&p.jsx("div",{className:"editor",children:p.jsx("textarea",{className:"editor-input",spellCheck:!1,value:s,onChange:g=>r(g.target.value),onKeyDown:g=>{if(g.key==="Tab"){g.preventDefault();const I=g.currentTarget,_=I.selectionStart,L=s.slice(0,_)+"  "+s.slice(I.selectionEnd);r(L),requestAnimationFrame(()=>I.setSelectionRange(_+2,_+2))}}})}),e.kind==="console"&&p.jsx(dm,{intro:(b=(x=e.console)==null?void 0:x.intro)!=null?b:"",lines:a,onSubmit:f,host:((D=e.console)==null?void 0:D.engine)||"cd"}),e.kind==="panel"&&e.panel&&p.jsx("div",{className:"panel-form",children:e.panel.map(g=>{var I,_;return p.jsxs("div",{className:"field",style:g.type==="multi"?{gridColumn:"1 / -1"}:void 0,children:[p.jsx("label",{htmlFor:e.id+g.key,children:g.label}),g.type==="text"&&p.jsx("input",{id:e.id+g.key,type:"text",placeholder:g.placeholder,value:(I=o[g.key])!=null?I:"",onChange:L=>i({...o,[g.key]:L.target.value})}),g.type==="select"&&p.jsx("select",{id:e.id+g.key,value:(_=o[g.key])!=null?_:"",onChange:L=>i({...o,[g.key]:L.target.value}),children:g.options.map(L=>p.jsx("option",{value:L,children:L},L))}),g.type==="multi"&&p.jsx("div",{className:"multi",children:g.options.map(L=>{var De;const Z=(De=o[g.key])!=null?De:[];return p.jsxs("label",{children:[p.jsx("input",{type:"checkbox",checked:Z.includes(L),onChange:Ee=>{const ut=Ee.target.checked?[...Z,L]:Z.filter(O=>O!==L);i({...o,[g.key]:ut})}}),L]},L)})}),g.help&&p.jsx("span",{className:"help",children:g.help})]},g.key)})}),p.jsxs("div",{className:"actions",children:[p.jsx("button",{className:"btn",onClick:k,children:"Check this exercise"}),p.jsxs("button",{className:"btn ghost",onClick:()=>v(g=>Math.min(g+1,e.hints.length)),disabled:m>=e.hints.length,children:["Hint ",m<e.hints.length?`(${m}/${e.hints.length})`:"(none left)"]}),p.jsx("button",{className:"btn ghost",onClick:P,children:"Reset"}),S>=2&&e.solution&&!h&&p.jsx("button",{className:"btn ghost",onClick:()=>w(!0),children:"Show a working answer"})]}),m>0&&p.jsx("div",{className:"hintbox",children:e.hints.slice(0,m).map((g,I)=>p.jsx("div",{style:{marginBottom:I<m-1?8:0},children:g},I))}),u&&p.jsxs("div",{className:"result "+(u.pass?"ok":"bad"),children:[p.jsx("h4",{children:u.pass?"Passed":"Not yet"}),u.errors.length>0&&p.jsx("ul",{children:u.errors.map((g,I)=>p.jsx("li",{children:g},I))}),u.pass&&p.jsx("div",{children:e.kind==="console"?"The simulated system is in the state the exercise asks for.":"The checks pass."}),u.output&&p.jsx("pre",{children:u.output})]}),h&&e.solution&&p.jsxs("div",{className:"hintbox",children:[p.jsx("div",{style:{marginBottom:6,fontWeight:600},children:"One working answer"}),p.jsx("pre",{className:"code",style:{marginBottom:0},children:e.solution})]})]})}function dm({intro:e,lines:t,onSubmit:n,host:s}){const[r,o]=F.useState(""),[i,a]=F.useState([]),[l,u]=F.useState(-1),y=F.useRef(null),m=F.useRef(null);F.useEffect(()=>{y.current&&(y.current.scrollTop=y.current.scrollHeight)},[t]),F.useEffect(()=>{const h=window.visualViewport;if(!h)return;const w=()=>{const S=m.current;if(!S||document.activeElement!==S)return;S.getBoundingClientRect().bottom>h.height-8&&S.scrollIntoView({block:"center",behavior:"smooth"})};return h.addEventListener("resize",w),()=>h.removeEventListener("resize",w)},[]);const v=()=>{const h=r.trim();h&&(a(w=>[...w,h]),u(-1),o(""),n(h))};return p.jsxs("div",{className:"term",onClick:()=>{var h;return(h=m.current)==null?void 0:h.focus()},children:[p.jsxs("div",{className:"term-head",children:[p.jsx("span",{className:"light"}),p.jsx("span",{className:"light"}),p.jsx("span",{className:"light"}),p.jsx("span",{style:{marginLeft:8},children:lwConsoleTitles[s]||"Simulated console"})]}),p.jsxs("div",{className:"term-body",ref:y,children:[e&&p.jsx("span",{className:"term-line",style:{color:"#7d8894"},children:e}),t.map((h,w)=>p.jsxs("span",{className:"term-line "+(h.kind==="in"?"in":h.kind==="err"?"err":""),children:[h.kind==="in"?"> ":"",h.text]},w))]}),p.jsxs("div",{className:"term-input",children:[p.jsx("span",{children:">"}),p.jsx("input",{ref:m,value:r,spellCheck:!1,placeholder:lwConsolePlaceholders[s]||"",onChange:h=>o(h.target.value),onKeyDown:h=>{if(h.key==="Enter"&&v(),h.key==="ArrowUp"){h.preventDefault();const w=l<0?i.length-1:Math.max(0,l-1);i[w]!==void 0&&(u(w),o(i[w]))}if(h.key==="ArrowDown"){if(h.preventDefault(),l<0)return;const w=l+1;w>=i.length?(u(-1),o("")):(u(w),o(i[w]))}}}),p.jsx("button",{className:"btn small ghost term-send",onClick:v,children:"Send"})]})]})}function Ol({step:e,onAnswer:t}){var n;return e.t==="teach"?p.jsxs("div",{className:"teach",children:[p.jsx("span",{className:"chip kind",children:"Lesson"}),e.h&&p.jsx("h2",{children:e.h}),(n=e.p)==null?void 0:n.map((s,r)=>p.jsx("p",{children:s},r)),e.bullets&&p.jsx("ul",{children:e.bullets.map((s,r)=>p.jsx("li",{children:s},r))}),e.code&&p.jsx("pre",{className:"code",children:e.code.text}),e.warn&&p.jsx("div",{className:"callout",children:e.warn})]}):p.jsx(cm,{q:e.q,onAnswer:t})}function cm({q:e,onAnswer:t}){var h;const[n,s]=F.useState(null),[r,o]=F.useState(""),[i,a]=F.useState([]),[l,u]=F.useState(null),y=w=>{u(w),t==null||t(w)},m=()=>{u(null),s(null)};if(e.kind==="mcq")return p.jsxs("div",{className:"quiz",children:[p.jsx("span",{className:"chip kind",children:"Check yourself"}),p.jsx("h2",{children:e.prompt}),p.jsx("div",{className:"options",children:e.options.map((w,S)=>{const T=l===null?"":S===e.answer?" right":S===n?" wrong":"";return p.jsx("button",{className:"option"+T,disabled:l!==null,onClick:()=>{s(S),y(S===e.answer)},children:w},S)})}),l!==null&&p.jsxs(p.Fragment,{children:[p.jsxs("div",{className:"result "+(l?"ok":"bad"),children:[p.jsx("h4",{children:l?"Right":"Not quite"}),p.jsx("div",{children:e.why})]}),!l&&p.jsx("div",{className:"actions",children:p.jsx("button",{className:"btn ghost",onClick:m,children:"Try again"})})]})]});if(e.kind==="blank")return p.jsxs("div",{className:"quiz",children:[p.jsx("span",{className:"chip kind",children:"Fill the gap"}),p.jsx("h2",{children:e.prompt}),p.jsxs("p",{className:"blank-line",children:[e.before,p.jsx("input",{className:"blank-input",value:r,disabled:l!==null,placeholder:(h=e.placeholder)!=null?h:"",onChange:w=>o(w.target.value),onKeyDown:w=>{if(w.key==="Enter"&&l===null&&r.trim()){const S=e.answers.some(T=>T.toLowerCase()===r.trim().toLowerCase());y(S)}}}),e.after]}),l===null?p.jsx("div",{className:"actions",children:p.jsx("button",{className:"btn",disabled:!r.trim(),onClick:()=>y(e.answers.some(w=>w.toLowerCase()===r.trim().toLowerCase())),children:"Check"})}):p.jsxs(p.Fragment,{children:[p.jsxs("div",{className:"result "+(l?"ok":"bad"),children:[p.jsx("h4",{children:l?"Right":"Not quite"}),p.jsx("div",{children:e.why}),!l&&p.jsxs("div",{className:"answer",children:["Accepted: ",e.answers.join(" / ")]})]}),!l&&p.jsx("div",{className:"actions",children:p.jsx("button",{className:"btn ghost",onClick:m,children:"Try again"})})]})]});const v=e.items.map((w,S)=>S).filter(w=>!i.includes(w));return p.jsxs("div",{className:"quiz",children:[p.jsx("span",{className:"chip kind",children:"Put it in order"}),p.jsx("h2",{children:e.prompt}),p.jsxs("div",{className:"order-target",children:[i.length===0&&p.jsx("span",{className:"crumb dim",children:"Tap the items in the right order"}),i.map((w,S)=>p.jsxs("button",{className:"option",disabled:l!==null,onClick:()=>a(i.filter(T=>T!==w)),children:[S+1,". ",e.items[w]]},w))]}),p.jsx("div",{className:"options",children:v.map(w=>p.jsx("button",{className:"option",disabled:l!==null,onClick:()=>a([...i,w]),children:e.items[w]},w))}),l===null?p.jsx("div",{className:"actions",children:p.jsx("button",{className:"btn",disabled:i.length!==e.items.length,onClick:()=>y(i.every((w,S)=>w===e.answer[S])),children:"Check"})}):p.jsxs(p.Fragment,{children:[p.jsxs("div",{className:"result "+(l?"ok":"bad"),children:[p.jsx("h4",{children:l?"Right":"Not quite"}),p.jsx("div",{children:e.why}),!l&&p.jsxs("div",{className:"answer",children:["Correct order: ",e.answer.map(w=>e.items[w]).join(" → ")]})]}),!l&&p.jsx("div",{className:"actions",children:p.jsx("button",{className:"btn ghost",onClick:m,children:"Try again"})})]})]})}function hm({course:e,chapterId:t,passed:n,onPass:s,onVisit:r,onStep:o,stepAt:i,onOpenChapter:a,onHome:l}){var x;const u=(x=e.chapters.find(b=>b.id===t))!=null?x:e.chapters[0],y=e.chapters.indexOf(u),m=F.useMemo(()=>tm(u),[u]),v=b=>{const D=i[b];if(typeof D=="number"&&D>=0&&D<m.length)return D;const g=m.findIndex(I=>!n[I.id]);return g<0?m.length-1:g},[h,w]=F.useState(()=>v(u.id)),{total:S,done:T}=Qs(e,n),d=S?Math.round(T/S*100):0;F.useEffect(()=>{r(e.id,u.id)},[e.id,u.id,r]),F.useEffect(()=>{const b=i[u.id];if(typeof b=="number"&&b>=0&&b<m.length){w(b);return}const D=m.findIndex(g=>!n[g.id]);w(D<0?m.length-1:D)},[u.id]),F.useEffect(()=>{o(u.id,h)},[u.id,h,o]),F.useEffect(()=>{window.scrollTo({top:0,behavior:"instant"})},[h]);const c=m[Math.min(h,m.length-1)],f=!!n[c.id],k=c.t==="teach"||f,P=h>=m.length-1&&f,C=y<e.chapters.length-1?e.chapters[y+1]:null;return p.jsxs("main",{className:"wrap",children:[p.jsxs("div",{className:"player-head",children:[p.jsx("button",{className:"btn ghost small",onClick:l,children:"← All courses"}),p.jsxs("div",{className:"player-title",children:[p.jsx("span",{className:"crumb",children:e.name}),p.jsxs("span",{className:"crumb dim",children:[y+1,". ",u.title]})]}),p.jsxs("div",{className:"progress-line",children:[p.jsxs("span",{children:[T,"/",S]}),p.jsx("span",{className:"meter",children:p.jsx("i",{style:{width:`${d}%`}})})]})]}),p.jsx("div",{className:"segments","aria-hidden":!0,children:m.map((b,D)=>p.jsx("span",{className:"seg"+(n[b.id]?" done":D===h?" current":"")},b.id))}),p.jsx("section",{className:"screen",children:P?p.jsxs("div",{className:"done-card",children:[p.jsx("h2",{children:"Chapter complete"}),p.jsx("p",{children:u.summary}),p.jsxs("div",{className:"actions",children:[C?p.jsxs("button",{className:"btn",disabled:!ci(u,n),onClick:()=>a(C.id),children:["Next chapter: ",C.title]}):p.jsx("button",{className:"btn",onClick:l,children:"Back to the courses"}),p.jsx("button",{className:"btn ghost",onClick:l,children:"All courses"})]})]}):p.jsxs(p.Fragment,{children:[c.t==="teach"&&p.jsx(Ol,{step:c},c.id),c.t==="quiz"&&p.jsx(Ol,{step:c,onAnswer:b=>{b&&s(c.id,e.id,u.id)}},c.id),c.t==="task"&&p.jsx(um,{task:c.task,passed:!!n[c.task.id],onPass:()=>s(c.task.id,e.id,u.id)},c.task.id),p.jsxs("div",{className:"player-actions",children:[p.jsx("button",{className:"btn ghost",onClick:()=>w(Math.max(0,h-1)),disabled:h===0,children:"Back"}),p.jsxs("span",{className:"crumb dim",children:[h+1," / ",m.length]}),p.jsx("button",{className:"btn",disabled:!k,onClick:()=>w(Math.min(m.length-1,h+1)),children:c.t==="task"?f?"Continue":"Pass the exercise to continue":c.t==="quiz"?f?"Continue":"Answer to continue":"Continue"})]})]})}),p.jsx("nav",{className:"rail rail-horizontal",children:e.chapters.map((b,D)=>{const g=zd(e,D,n),I=ci(b,n);return p.jsxs("button",{className:"node"+(b.id===u.id?" active":"")+(I?" complete":""),disabled:!g,onClick:()=>a(b.id),title:g?b.title:"Finish the previous chapter to unlock this one",children:[p.jsx("span",{className:"dot",children:I?"✓":D+1}),p.jsx("span",{className:"lbl",children:b.title})]},b.id)})})]})}function Al(){var o;const e=window.location.hash.replace(/^#\/?/,"");if(!e)return{name:"home"};const[t,n]=e.split("/"),s=dn.find(i=>i.id===t);if(!s)return{name:"home"};const r=(o=s.chapters.find(i=>i.id===n))!=null?o:s.chapters[0];return{name:"course",course:s.id,chapter:r.id}}function pm(){const{progress:e,pass:t,visit:n,mark:s,reset:r}=em(),[o,i]=F.useState(Al);F.useEffect(()=>{const u=()=>i(Al());return window.addEventListener("hashchange",u),()=>window.removeEventListener("hashchange",u)},[]);const a=u=>{window.location.hash=u.name==="home"?"/":`/${u.course}/${u.chapter}`,i(u),window.scrollTo({top:0,behavior:"instant"})},l=o.name==="course"?dn.find(u=>u.id===o.course):null;return p.jsxs(p.Fragment,{children:[p.jsxs("header",{className:"topbar",children:[p.jsxs("button",{className:"brand",onClick:()=>a({name:"home"}),style:{background:"none",border:0,padding:0,color:"inherit"},children:[p.jsx("span",{className:"dot"}),"MFT PRACTICE LAB",p.jsx("small",{children:"connect:direct · sterling · moveit · control-m · axway"})]}),p.jsx("span",{className:"spacer"}),l?p.jsx("span",{className:"crumb",children:l.short}):p.jsxs("span",{className:"crumb",children:[Object.keys(e.passed).length," tasks passed"]})]}),o.name==="home"||!l?p.jsx(mm,{progress:e.passed,onOpen:(u,y)=>a({name:"course",course:u,chapter:y}),onReset:r}):p.jsx(hm,{course:l,chapterId:o.chapter,passed:e.passed,onPass:t,onVisit:n,onStep:s,stepAt:e.at,onOpenChapter:u=>a({name:"course",course:l.id,chapter:u}),onHome:()=>a({name:"home"})})]})}function mm({progress:e,onOpen:t,onReset:n}){const s=dn.reduce((i,a)=>i+Qs(a,e).total,0),r=dn.reduce((i,a)=>i+Qs(a,e).done,0),o=dn.reduce((i,a)=>i+a.chapters.length,0);return p.jsxs("main",{className:"wrap",children:[p.jsxs("section",{className:"hero",children:[p.jsx("h1",{children:"Practise the file transfer and scheduling stacks that get asked about in interviews."}),p.jsx("p",{children:"Five courses, each with chapters that end in work you have to do: write a real Connect:Direct process and submit it to a simulated node, fix a business process that faults, set folder permissions that let a partner upload but not delete, write a Control-M job definition and work the Active Jobs file at 3am, or read an Axway SecureTransport failure and drive Transfer CFT from CFTUTIL. The syntax, the condition codes, the status codes, the diagnostic codes and the error replies are the products' own; the screens are this lab's."}),p.jsxs("div",{className:"stats",children:[p.jsxs("div",{className:"stat",children:[p.jsx("b",{children:o}),"chapters"]}),p.jsxs("div",{className:"stat",children:[p.jsx("b",{children:s}),"checked exercises"]}),p.jsxs("div",{className:"stat",children:[p.jsx("b",{children:r}),"passed"]})]})]}),p.jsx("div",{className:"course-grid",children:dn.map(i=>{var m;const{total:a,done:l}=Qs(i,e),u=a?Math.round(l/a*100):0,y=(m=i.chapters.find((v,h)=>zd(i,h,e)&&!v.tasks.every(w=>e[w.id])))!=null?m:i.chapters[0];return p.jsxs("button",{className:"course-card",onClick:()=>t(i.id,y.id),children:[p.jsx("span",{className:"tag",children:i.tagline}),p.jsx("h2",{children:i.name}),p.jsx("p",{children:i.blurb}),p.jsx("div",{className:"meter",children:p.jsx("i",{style:{width:`${u}%`}})}),p.jsxs("div",{className:"row",children:[p.jsxs("span",{children:[l,"/",a," exercises"]}),p.jsxs("span",{children:[i.chapters.length," chapters"]})]})]},i.id)})}),p.jsxs("div",{className:"grid2",children:[p.jsxs("section",{className:"panel",children:[p.jsx("h3",{children:"How the exercises are checked"}),p.jsxs("ul",{children:[p.jsxs("li",{children:[p.jsx("b",{children:"Every chapter runs in the same order:"})," lesson screens, then check-yourself cards, then the exercises. A chapter unlocks when the one before it is finished."]}),p.jsxs("li",{children:[p.jsx("b",{children:"Process and BPML editors"})," parse what you write: labels, statements, brackets, required parameters, service names. A missing SNODEID or a parenthesis-form SYSOPTS on UNIX is reported the way the product rejects it."]}),p.jsxs("li",{children:[p.jsx("b",{children:"Consoles"})," are stateful. A process you submit really enters the TCQ, holds or executes, and leaves a statistics record you can select."]}),p.jsxs("li",{children:[p.jsx("b",{children:"Panels"})," change a simulated system: users, groups, folder permissions, scheduled tasks. The check reads the resulting state."]}),p.jsx("li",{children:"Progress is saved in this browser only. There is no account and no server."})]})]}),p.jsxs("section",{className:"panel",children:[p.jsx("h3",{children:"What is real and what is not"}),p.jsxs("ul",{children:[p.jsx("li",{children:"Statement syntax, parameters, condition codes (CC=0000/0004/0008), TCQ status codes (EX, HC, HE, HI, HO, HS, WS) and command syntax follow IBM's Connect:Direct 6.5 documentation."}),p.jsx("li",{children:"BPML structure, service and participant names follow IBM's Sterling B2B Integrator documentation."}),p.jsx("li",{children:"Folder permissions, FTP reply codes and scheduling behaviour follow Progress MOVEit documentation."}),p.jsx("li",{children:"Control-M job definitions use the Automation API JSON of the current documentation, and the console takes the ctmpsm parameters, states and actions from the ctmpsm utility reference. The file transfer job type is Job:FileTransfer, documented today as Control-M Managed File Transfer."}),p.jsx("li",{children:"Axway SecureTransport behaviour follows the 5.5 administrator guide: applications, subscriptions, transfer sites, transfer statuses, PGP key scope and the certificate rules. Transfer CFT follows the 3.10 documentation: CFTUTIL commands, catalog states D C H K T X and the DIAGI diagnostic codes."}),p.jsx("li",{children:"IBM and Progress message IDs are not reproduced; the simulator prints a plain description next to the real code. Screens, colours and wording are this lab's own, not the vendors'."})]}),p.jsx("div",{style:{marginTop:10},children:p.jsx("button",{className:"btn ghost small",onClick:()=>{confirm("Clear every passed exercise in this browser?")&&n()},children:"Reset progress"})})]})]}),p.jsxs("section",{className:"panel",style:{marginTop:16},children:[p.jsx("h3",{children:"What this lab leaves out, on purpose"}),p.jsxs("ul",{children:[p.jsxs("li",{children:[p.jsx("b",{children:"Vendor message IDs."})," You see the real condition codes (CC=0000/0004/0008), status codes and FTP reply codes. The IBM and Progress message text next to them is described, not reproduced."]}),p.jsxs("li",{children:[p.jsx("b",{children:"The GPM canvas."})," The Graphical Process Modeler is explained in the Sterling course, and the exercises are the BPML it generates. You will not practise dragging icons here."]}),p.jsxs("li",{children:[p.jsx("b",{children:"MOVEit screens."})," The Automation and Transfer exercises use the settings and behaviours (wildcard, window, after-transfer action, next action, permission behaviour) rather than a copy of the product's UI."]}),p.jsxs("li",{children:[p.jsx("b",{children:"z/OS process statements."})," Connect:Direct here is the UNIX and Windows form. The z/OS differences that bite in practice, DISP lists and the parenthesis-form SYSOPTS, are taught as traps, not as a full z/OS track."]}),p.jsxs("li",{children:[p.jsx("b",{children:"Certification questions."})," There are no multiple-choice quizzes. Every exercise is something you do, and it is checked against what the product would accept."]}),p.jsx("li",{children:[p.jsx("b",{children:"Control-M screens."})," The Control-M exercises use the Automation API job JSON and the ctmpsm command line, not the Control-M Web interface. A GUI-only habit, such as where a button sits, is not practised here."]}),p.jsx("li",{children:[p.jsx("b",{children:"The exact STATE string ctmpsm prints for a job a user has held."})," The documented STATE list has no held value, so this lab shows Held and says so. Everything else in that column is the documented value."]}),p.jsx("li",{children:[p.jsx("b",{children:"Axway SecureTransport screens and its REST API."})," The SecureTransport exercises are decisions about documented objects: application types, key scope, transfer statuses, route steps. There is no simulated SecureTransport console, because the product is administered through a web interface."]}),p.jsx("li",{children:[p.jsx("b",{children:"Axway Gateway and Sentinel."})," Both are named in the Axway course so you recognise them. Neither is practised: Gateway is a different product from SecureTransport, and Sentinel is monitoring."]})]})]}),p.jsxs("p",{className:"footnote",children:["Documentation used to build the exercises:"," ",p.jsx("a",{href:"https://public.dhe.ibm.com/software/commerce/doc/mft/cdcommon/CDProcessesLanguageRefGuide.pdf",target:"_blank",rel:"noreferrer",children:"Connect:Direct Process Language Reference Guide"}),","," ",p.jsx("a",{href:"https://public.dhe.ibm.com/software/commerce/doc/mft/cdunix/41/CDU_UserGuide.pdf",target:"_blank",rel:"noreferrer",children:"Connect:Direct for UNIX User Guide"}),","," ",p.jsx("a",{href:"https://public.dhe.ibm.com/software/commerce/doc/sb2bi/v5r2/SI52_BPML_book.pdf",target:"_blank",rel:"noreferrer",children:"Sterling B2B Integrator: BPML"}),","," ",p.jsx("a",{href:"https://public.dhe.ibm.com/software/commerce/doc/sb2bi/v5r2/SI52_Svcs_Adpts_M_Z_Book.pdf",target:"_blank",rel:"noreferrer",children:"Services and Adapters (M to Z)"}),","," ",p.jsx("a",{href:"https://docs.progress.com/bundle/moveit-transfer-regularuser-help/page/Folder-Access-Settings.html",target:"_blank",rel:"noreferrer",children:"MOVEit folder access"}),","," ",p.jsx("a",{href:"https://www.progress.com/moveit-automation/documentation/tasks/task-elements/task-schedule/how-schedules-work",target:"_blank",rel:"noreferrer",children:"MOVEit Automation scheduling"})," ",p.jsx("a",{href:"https://documents.bmc.com/supportu/controlm-saas/en-US/Documentation/API_CodeRef_JobProperties.htm",target:"_blank",rel:"noreferrer",children:"Control-M Automation API job properties"})," ",p.jsx("a",{href:"https://documents.bmc.com/supportu/9.0.27/en-US/Documentation/Utilities/ctmpsm.htm",target:"_blank",rel:"noreferrer",children:"ctmpsm utility"})," ",p.jsx("a",{href:"https://www.bmc.com/landing/control-m-managed-file-transfer.html",target:"_blank",rel:"noreferrer",children:"Control-M Managed File Transfer"})," ",p.jsx("a",{href:"https://docs.axway.com/bundle/SecureTransport_55_AdministratorGuide_allOS_en_HTML5/page/Content/AdministratorsGuide/overview/overview.htm",target:"_blank",rel:"noreferrer",children:"SecureTransport 5.5 administrator guide"})," ",p.jsx("a",{href:"https://docs.axway.com/bundle/TransferCFT_310_UsersGuide_allOS_en_HTML5/page/Content/CFTUTIL/about_CFTUTIL.htm",target:"_blank",rel:"noreferrer",children:"Transfer CFT 3.10 CFTUTIL"})," ",p.jsx("a",{href:"https://docs.axway.com/bundle/TransferCFT_310_UsersGuide_allOS_en_HTML5/page/Content/Troubleshooting/Messages_and_Codes/diagi_diagnostic_codes.htm",target:"_blank",rel:"noreferrer",children:"Transfer CFT DIAGI codes"}),"."]})]})}yo.createRoot(document.getElementById("root")).render(p.jsx(dc.StrictMode,{children:p.jsx(pm,{})}));</script>
+`)||"(empty folder)")]}if(o==="mkdir"){const h=Qt(e,i),w=Ln(h);return Kt(e,a.name,w).includes("Subs")?e.folders.some(T=>T.path===h)?[oe(`550 ${h}: Already exists.`)]:(e.folders.push({path:h,owner:a.name,inherit:!0,behavior:"override",perms:{}}),[Pe(`257 "${h}" created.`)]):[oe(`550 ${h}: Not allowed to add a new folder. The user needs Subs permission on ${w}.`)]}if(o==="put"||o==="mput"){const h=i.split(/\s+/).filter(Boolean),w=h[0],S=(u=h[1])!=null?u:(e.cwd==="/"?"/":e.cwd+"/")+(w!=null?w:"").split("/").pop();if(!w)return[oe("Usage: put <local file> [remote path]")];const T=Qt(e,S),d=e.folders.some(k=>k.path===T)?T:Ln(T),c=d===T?w.split("/").pop():T.split("/").pop();return Kt(e,a.name,d).includes("Write")?(e.files[d]=[...(y=e.files[d])!=null?y:[],c],[Pe(`226 Transfer complete. ${c} stored in ${d}.`)]):[oe(`550 ${T}: Access denied. Write permission is required on ${d}.`)]}if(o==="get"){const[h,w]=i.split(/\s+/),S=Qt(e,h!=null?h:""),T=Ln(S),d=S.split("/").pop();return((m=e.files[T])!=null?m:[]).includes(d)?Kt(e,a.name,T).includes("Read")?[Pe(`226 Transfer complete. ${d} retrieved to ${w!=null?w:d}.`)]:[oe(`550 ${h}: Access denied.`)]:[oe(`550 ${h}: No such file.`)]}if(o==="rm"||o==="delete"){const h=Qt(e,i),w=Ln(h),S=h.split("/").pop();return((v=e.files[w])!=null?v:[]).includes(S)?Kt(e,a.name,w).includes("Delete")?(e.files[w]=e.files[w].filter(T=>T!==S),[Pe(`250 ${S} deleted.`)]):[oe(`550 ${i}: Access denied. Delete permission is required on ${w}.`)]:[oe(`550 ${i}: No such file.`)]}return[oe(`502 Command "${s}" not implemented in this simulator. Type help.`)]}const lm={process:"Process editor",bpml:"BPML editor",job:"Job definition (JSON)",cmd:"Command line",console:"Simulated console",panel:"Admin panel"};function Cl(e){const t={};for(const n of e)n.type==="multi"?t[n.key]=[]:n.type==="select"?t[n.key]=n.options[0]:t[n.key]="";return t}function um({task:e,passed:t,onPass:n}){var C,x,b,D;const[s,r]=F.useState((C=e.starter)!=null?C:""),[o,i]=F.useState(()=>{var g;return Cl((g=e.panel)!=null?g:[])}),[a,l]=F.useState([]),[u,y]=F.useState(null),[m,v]=F.useState(0),[h,w]=F.useState(!1),[S,T]=F.useState(0),d=F.useRef(null);F.useEffect(()=>{d.current=null},[e.id]);const c=()=>{var I,_;if(d.current)return d.current;const g=e.console;return d.current=lwInitHost(g==null?void 0:g.engine,(I=g.seed)!=null?I:{}),d.current},f=g=>{var L;const I=c(),_=lwRunCommand((L=e.console)==null?void 0:L.engine,I,g);l(Z=>[...Z,{kind:"in",text:g},..._])},k=()=>{var _;const g={text:s,console:a,panel:o,host:(_=d.current)!=null?_:void 0},I=e.check(g);y(I),T(L=>L+1),I.pass&&n()},P=()=>{var g,I;r((g=e.starter)!=null?g:""),i(Cl((I=e.panel)!=null?I:[])),l([]),y(null),d.current=null};return p.jsxs("article",{className:"task"+(t?" passed":""),id:e.id,children:[p.jsxs("div",{className:"task-head",children:[p.jsx("span",{className:"chip kind",children:lm[e.kind]}),p.jsx("h3",{children:e.title}),p.jsx("span",{style:{flex:1}}),t&&p.jsx("span",{className:"chip ok",children:"passed"})]}),p.jsx("p",{className:"brief",style:{whiteSpace:"pre-wrap"},children:e.brief}),e.note&&p.jsx("p",{className:"note",children:e.note}),(e.kind==="process"||e.kind==="bpml"||e.kind==="job"||e.kind==="cmd")&&p.jsx("div",{className:"editor",children:p.jsx("textarea",{className:"editor-input",spellCheck:!1,value:s,onChange:g=>r(g.target.value),onKeyDown:g=>{if(g.key==="Tab"){g.preventDefault();const I=g.currentTarget,_=I.selectionStart,L=s.slice(0,_)+"  "+s.slice(I.selectionEnd);r(L),requestAnimationFrame(()=>I.setSelectionRange(_+2,_+2))}}})}),e.kind==="console"&&p.jsx(dm,{intro:(b=(x=e.console)==null?void 0:x.intro)!=null?b:"",lines:a,onSubmit:f,host:((D=e.console)==null?void 0:D.engine)||"cd"}),e.kind==="panel"&&e.panel&&p.jsx("div",{className:"panel-form",children:e.panel.map(g=>{var I,_;return p.jsxs("div",{className:"field",style:g.type==="multi"?{gridColumn:"1 / -1"}:void 0,children:[p.jsx("label",{htmlFor:e.id+g.key,children:g.label}),g.type==="text"&&p.jsx("input",{id:e.id+g.key,type:"text",placeholder:g.placeholder,value:(I=o[g.key])!=null?I:"",onChange:L=>i({...o,[g.key]:L.target.value})}),g.type==="select"&&p.jsx("select",{id:e.id+g.key,value:(_=o[g.key])!=null?_:"",onChange:L=>i({...o,[g.key]:L.target.value}),children:g.options.map(L=>p.jsx("option",{value:L,children:L},L))}),g.type==="multi"&&p.jsx("div",{className:"multi",children:g.options.map(L=>{var De;const Z=(De=o[g.key])!=null?De:[];return p.jsxs("label",{children:[p.jsx("input",{type:"checkbox",checked:Z.includes(L),onChange:Ee=>{const ut=Ee.target.checked?[...Z,L]:Z.filter(O=>O!==L);i({...o,[g.key]:ut})}}),L]},L)})}),g.help&&p.jsx("span",{className:"help",children:g.help})]},g.key)})}),p.jsxs("div",{className:"actions",children:[p.jsx("button",{className:"btn",onClick:k,children:"Check this exercise"}),p.jsxs("button",{className:"btn ghost",onClick:()=>v(g=>Math.min(g+1,e.hints.length)),disabled:m>=e.hints.length,children:["Hint ",m<e.hints.length?`(${m}/${e.hints.length})`:"(none left)"]}),p.jsx("button",{className:"btn ghost",onClick:P,children:"Reset"}),S>=2&&e.solution&&!h&&p.jsx("button",{className:"btn ghost",onClick:()=>w(!0),children:"Show a working answer"})]}),m>0&&p.jsx("div",{className:"hintbox",children:e.hints.slice(0,m).map((g,I)=>p.jsx("div",{style:{marginBottom:I<m-1?8:0},children:g},I))}),u&&p.jsxs("div",{className:"result "+(u.pass?"ok":"bad"),children:[p.jsx("h4",{children:u.pass?"Passed":"Not yet"}),u.errors.length>0&&p.jsx("ul",{children:u.errors.map((g,I)=>p.jsx("li",{children:g},I))}),u.pass&&p.jsx("div",{children:e.kind==="console"?"The simulated system is in the state the exercise asks for.":"The checks pass."}),u.output&&p.jsx("pre",{children:u.output})]}),h&&e.solution&&p.jsxs("div",{className:"hintbox",children:[p.jsx("div",{style:{marginBottom:6,fontWeight:600},children:"One working answer"}),p.jsx("pre",{className:"code",style:{marginBottom:0},children:e.solution})]})]})}function dm({intro:e,lines:t,onSubmit:n,host:s}){const[r,o]=F.useState(""),[i,a]=F.useState([]),[l,u]=F.useState(-1),y=F.useRef(null),m=F.useRef(null);F.useEffect(()=>{y.current&&(y.current.scrollTop=y.current.scrollHeight)},[t]),F.useEffect(()=>{const h=window.visualViewport;if(!h)return;const w=()=>{const S=m.current;if(!S||document.activeElement!==S)return;S.getBoundingClientRect().bottom>h.height-8&&S.scrollIntoView({block:"center",behavior:"smooth"})};return h.addEventListener("resize",w),()=>h.removeEventListener("resize",w)},[]);const v=()=>{const h=r.trim();h&&(a(w=>[...w,h]),u(-1),o(""),n(h))};return p.jsxs("div",{className:"term",onClick:()=>{var h;return(h=m.current)==null?void 0:h.focus()},children:[p.jsxs("div",{className:"term-head",children:[p.jsx("span",{className:"light"}),p.jsx("span",{className:"light"}),p.jsx("span",{className:"light"}),p.jsx("span",{style:{marginLeft:8},children:lwConsoleTitles[s]||"Simulated console"})]}),p.jsxs("div",{className:"term-body",ref:y,children:[e&&p.jsx("span",{className:"term-line",style:{color:"#7d8894"},children:e}),t.map((h,w)=>p.jsxs("span",{className:"term-line "+(h.kind==="in"?"in":h.kind==="err"?"err":""),children:[h.kind==="in"?"> ":"",h.text]},w))]}),p.jsxs("div",{className:"term-input",children:[p.jsx("span",{children:">"}),p.jsx("input",{ref:m,value:r,spellCheck:!1,placeholder:lwConsolePlaceholders[s]||"",onChange:h=>o(h.target.value),onKeyDown:h=>{if(h.key==="Enter"&&v(),h.key==="ArrowUp"){h.preventDefault();const w=l<0?i.length-1:Math.max(0,l-1);i[w]!==void 0&&(u(w),o(i[w]))}if(h.key==="ArrowDown"){if(h.preventDefault(),l<0)return;const w=l+1;w>=i.length?(u(-1),o("")):(u(w),o(i[w]))}}}),p.jsx("button",{className:"btn small ghost term-send",onClick:v,children:"Send"})]})]})}function Ol({step:e,onAnswer:t}){var n;return e.t==="teach"?p.jsxs("div",{className:"teach",children:[p.jsx("span",{className:"chip kind",children:"Lesson"}),e.h&&p.jsx("h2",{children:e.h}),(n=e.p)==null?void 0:n.map((s,r)=>p.jsx("p",{children:s},r)),e.bullets&&p.jsx("ul",{children:e.bullets.map((s,r)=>p.jsx("li",{children:s},r))}),e.code&&p.jsx("pre",{className:"code",children:e.code.text}),e.warn&&p.jsx("div",{className:"callout",children:e.warn})]}):p.jsx(cm,{q:e.q,onAnswer:t})}function cm({q:e,onAnswer:t}){var h;const[n,s]=F.useState(null),[r,o]=F.useState(""),[i,a]=F.useState([]),[l,u]=F.useState(null),y=w=>{u(w),t==null||t(w)},m=()=>{u(null),s(null)};if(e.kind==="mcq")return p.jsxs("div",{className:"quiz",children:[p.jsx("span",{className:"chip kind",children:"Check yourself"}),p.jsx("h2",{children:e.prompt}),p.jsx("div",{className:"options",children:e.options.map((w,S)=>{const T=l===null?"":S===e.answer?" right":S===n?" wrong":"";return p.jsx("button",{className:"option"+T,disabled:l!==null,onClick:()=>{s(S),y(S===e.answer)},children:w},S)})}),l!==null&&p.jsxs(p.Fragment,{children:[p.jsxs("div",{className:"result "+(l?"ok":"bad"),children:[p.jsx("h4",{children:l?"Right":"Not quite"}),p.jsx("div",{children:e.why})]}),!l&&p.jsx("div",{className:"actions",children:p.jsx("button",{className:"btn ghost",onClick:m,children:"Try again"})})]})]});if(e.kind==="blank")return p.jsxs("div",{className:"quiz",children:[p.jsx("span",{className:"chip kind",children:"Fill the gap"}),p.jsx("h2",{children:e.prompt}),p.jsxs("p",{className:"blank-line",children:[e.before,p.jsx("input",{className:"blank-input",value:r,disabled:l!==null,placeholder:(h=e.placeholder)!=null?h:"",onChange:w=>o(w.target.value),onKeyDown:w=>{if(w.key==="Enter"&&l===null&&r.trim()){const S=e.answers.some(T=>T.toLowerCase()===r.trim().toLowerCase());y(S)}}}),e.after]}),l===null?p.jsx("div",{className:"actions",children:p.jsx("button",{className:"btn",disabled:!r.trim(),onClick:()=>y(e.answers.some(w=>w.toLowerCase()===r.trim().toLowerCase())),children:"Check"})}):p.jsxs(p.Fragment,{children:[p.jsxs("div",{className:"result "+(l?"ok":"bad"),children:[p.jsx("h4",{children:l?"Right":"Not quite"}),p.jsx("div",{children:e.why}),!l&&p.jsxs("div",{className:"answer",children:["Accepted: ",e.answers.join(" / ")]})]}),!l&&p.jsx("div",{className:"actions",children:p.jsx("button",{className:"btn ghost",onClick:m,children:"Try again"})})]})]});const v=e.items.map((w,S)=>S).filter(w=>!i.includes(w));return p.jsxs("div",{className:"quiz",children:[p.jsx("span",{className:"chip kind",children:"Put it in order"}),p.jsx("h2",{children:e.prompt}),p.jsxs("div",{className:"order-target",children:[i.length===0&&p.jsx("span",{className:"crumb dim",children:"Tap the items in the right order"}),i.map((w,S)=>p.jsxs("button",{className:"option",disabled:l!==null,onClick:()=>a(i.filter(T=>T!==w)),children:[S+1,". ",e.items[w]]},w))]}),p.jsx("div",{className:"options",children:v.map(w=>p.jsx("button",{className:"option",disabled:l!==null,onClick:()=>a([...i,w]),children:e.items[w]},w))}),l===null?p.jsx("div",{className:"actions",children:p.jsx("button",{className:"btn",disabled:i.length!==e.items.length,onClick:()=>y(i.every((w,S)=>w===e.answer[S])),children:"Check"})}):p.jsxs(p.Fragment,{children:[p.jsxs("div",{className:"result "+(l?"ok":"bad"),children:[p.jsx("h4",{children:l?"Right":"Not quite"}),p.jsx("div",{children:e.why}),!l&&p.jsxs("div",{className:"answer",children:["Correct order: ",e.answer.map(w=>e.items[w]).join(" → ")]})]}),!l&&p.jsx("div",{className:"actions",children:p.jsx("button",{className:"btn ghost",onClick:m,children:"Try again"})})]})]})}function hm({course:e,chapterId:t,passed:n,onPass:s,onVisit:r,onStep:o,stepAt:i,onOpenChapter:a,onHome:l}){var x;const u=(x=e.chapters.find(b=>b.id===t))!=null?x:e.chapters[0],y=e.chapters.indexOf(u),m=F.useMemo(()=>tm(u),[u]),v=b=>{const D=i[b];if(typeof D=="number"&&D>=0&&D<m.length)return D;const g=m.findIndex(I=>!n[I.id]);return g<0?m.length-1:g},[h,w]=F.useState(()=>v(u.id)),{total:S,done:T}=Qs(e,n),d=S?Math.round(T/S*100):0;F.useEffect(()=>{r(e.id,u.id)},[e.id,u.id,r]),F.useEffect(()=>{const b=i[u.id];if(typeof b=="number"&&b>=0&&b<m.length){w(b);return}const D=m.findIndex(g=>!n[g.id]);w(D<0?m.length-1:D)},[u.id]),F.useEffect(()=>{o(u.id,h)},[u.id,h,o]),F.useEffect(()=>{window.scrollTo({top:0,behavior:"instant"})},[h]);const c=m[Math.min(h,m.length-1)],f=!!n[c.id],k=c.t==="teach"||f,P=h>=m.length-1&&f,C=y<e.chapters.length-1?e.chapters[y+1]:null;return p.jsxs("main",{className:"wrap",children:[p.jsxs("div",{className:"player-head",children:[p.jsx("button",{className:"btn ghost small",onClick:l,children:"← All courses"}),p.jsxs("div",{className:"player-title",children:[p.jsx("span",{className:"crumb",children:e.name}),p.jsxs("span",{className:"crumb dim",children:[y+1,". ",u.title]})]}),p.jsxs("div",{className:"progress-line",children:[p.jsxs("span",{children:[T,"/",S]}),p.jsx("span",{className:"meter",children:p.jsx("i",{style:{width:`${d}%`}})})]})]}),p.jsx("div",{className:"segments","aria-hidden":!0,children:m.map((b,D)=>p.jsx("span",{className:"seg"+(n[b.id]?" done":D===h?" current":"")},b.id))}),p.jsx("section",{className:"screen",children:P?p.jsxs("div",{className:"done-card",children:[p.jsx("h2",{children:"Chapter complete"}),p.jsx("p",{children:u.summary}),p.jsxs("div",{className:"actions",children:[C?p.jsxs("button",{className:"btn",disabled:!ci(u,n),onClick:()=>a(C.id),children:["Next chapter: ",C.title]}):p.jsx("button",{className:"btn",onClick:l,children:"Back to the courses"}),p.jsx("button",{className:"btn ghost",onClick:l,children:"All courses"})]})]}):p.jsxs(p.Fragment,{children:[c.t==="teach"&&p.jsx(Ol,{step:c},c.id),c.t==="quiz"&&p.jsx(Ol,{step:c,onAnswer:b=>{b&&s(c.id,e.id,u.id)}},c.id),c.t==="task"&&p.jsx(um,{task:c.task,passed:!!n[c.task.id],onPass:()=>s(c.task.id,e.id,u.id)},c.task.id),p.jsxs("div",{className:"player-actions",children:[p.jsx("button",{className:"btn ghost",onClick:()=>w(Math.max(0,h-1)),disabled:h===0,children:"Back"}),p.jsxs("span",{className:"crumb dim",children:[h+1," / ",m.length]}),p.jsx("button",{className:"btn",disabled:!k,onClick:()=>w(Math.min(m.length-1,h+1)),children:c.t==="task"?f?"Continue":"Pass the exercise to continue":c.t==="quiz"?f?"Continue":"Answer to continue":"Continue"})]})]})}),p.jsx("nav",{className:"rail rail-horizontal",children:e.chapters.map((b,D)=>{const g=zd(e,D,n),I=ci(b,n);return p.jsxs("button",{className:"node"+(b.id===u.id?" active":"")+(I?" complete":""),disabled:!g,onClick:()=>a(b.id),title:g?b.title:"Finish the previous chapter to unlock this one",children:[p.jsx("span",{className:"dot",children:I?"✓":D+1}),p.jsx("span",{className:"lbl",children:b.title})]},b.id)})})]})}function Al(){var o;const e=window.location.hash.replace(/^#\/?/,"");if(!e)return{name:"home"};const[t,n]=e.split("/"),s=dn.find(i=>i.id===t);if(!s)return{name:"home"};const r=(o=s.chapters.find(i=>i.id===n))!=null?o:s.chapters[0];return{name:"course",course:s.id,chapter:r.id}}function pm(){const{progress:e,pass:t,visit:n,mark:s,reset:r}=em(),[o,i]=F.useState(Al);F.useEffect(()=>{const u=()=>i(Al());return window.addEventListener("hashchange",u),()=>window.removeEventListener("hashchange",u)},[]);const a=u=>{window.location.hash=u.name==="home"?"/":`/${u.course}/${u.chapter}`,i(u),window.scrollTo({top:0,behavior:"instant"})},l=o.name==="course"?dn.find(u=>u.id===o.course):null;return p.jsxs(p.Fragment,{children:[p.jsxs("header",{className:"topbar",children:[p.jsxs("button",{className:"brand",onClick:()=>a({name:"home"}),style:{background:"none",border:0,padding:0,color:"inherit"},children:[p.jsx("span",{className:"dot"}),"MFT PRACTICE LAB",p.jsx("small",{children:"connect:direct · sterling · moveit · control-m · axway · protocols · troubleshooting"})]}),p.jsx("span",{className:"spacer"}),l?p.jsx("span",{className:"crumb",children:l.short}):p.jsxs("span",{className:"crumb",children:[Object.keys(e.passed).length," tasks passed"]})]}),o.name==="home"||!l?p.jsx(mm,{progress:e.passed,onOpen:(u,y)=>a({name:"course",course:u,chapter:y}),onReset:r}):p.jsx(hm,{course:l,chapterId:o.chapter,passed:e.passed,onPass:t,onVisit:n,onStep:s,stepAt:e.at,onOpenChapter:u=>a({name:"course",course:l.id,chapter:u}),onHome:()=>a({name:"home"})})]})}function mm({progress:e,onOpen:t,onReset:n}){const s=dn.reduce((i,a)=>i+Qs(a,e).total,0),r=dn.reduce((i,a)=>i+Qs(a,e).done,0),o=dn.reduce((i,a)=>i+a.chapters.length,0);return p.jsxs("main",{className:"wrap",children:[p.jsxs("section",{className:"hero",children:[p.jsx("h1",{children:"Practise the file transfer, protocol and scheduling work that gets asked about in interviews."}),p.jsx("p",{children:"Seven courses, each with chapters that end in work you have to do: write a real Connect:Direct process and submit it to a simulated node, fix a business process that faults, set folder permissions that let a partner upload but not delete, write a Control-M job definition and work the Active Jobs file at 3am, drive Transfer CFT from CFTUTIL, write the ssh, sftp, openssl and curl commands that prove a protocol works, and diagnose the failures that all look like \"it will not connect\". The syntax, the codes, the flags and the error replies are the products' and the RFCs' own; the screens are this lab's."}),p.jsxs("div",{className:"stats",children:[p.jsxs("div",{className:"stat",children:[p.jsx("b",{children:o}),"chapters"]}),p.jsxs("div",{className:"stat",children:[p.jsx("b",{children:s}),"checked exercises"]}),p.jsxs("div",{className:"stat",children:[p.jsx("b",{children:r}),"passed"]})]})]}),p.jsx("div",{className:"course-grid",children:dn.map(i=>{var m;const{total:a,done:l}=Qs(i,e),u=a?Math.round(l/a*100):0,y=(m=i.chapters.find((v,h)=>zd(i,h,e)&&!v.tasks.every(w=>e[w.id])))!=null?m:i.chapters[0];return p.jsxs("button",{className:"course-card",onClick:()=>t(i.id,y.id),children:[p.jsx("span",{className:"tag",children:i.tagline}),p.jsx("h2",{children:i.name}),p.jsx("p",{children:i.blurb}),p.jsx("div",{className:"meter",children:p.jsx("i",{style:{width:`${u}%`}})}),p.jsxs("div",{className:"row",children:[p.jsxs("span",{children:[l,"/",a," exercises"]}),p.jsxs("span",{children:[i.chapters.length," chapters"]})]})]},i.id)})}),p.jsxs("div",{className:"grid2",children:[p.jsxs("section",{className:"panel",children:[p.jsx("h3",{children:"How the exercises are checked"}),p.jsxs("ul",{children:[p.jsxs("li",{children:[p.jsx("b",{children:"Every chapter runs in the same order:"})," lesson screens, then check-yourself cards, then the exercises. A chapter unlocks when the one before it is finished."]}),p.jsxs("li",{children:[p.jsx("b",{children:"Process and BPML editors"})," parse what you write: labels, statements, brackets, required parameters, service names. A missing SNODEID or a parenthesis-form SYSOPTS on UNIX is reported the way the product rejects it."]}),p.jsxs("li",{children:[p.jsx("b",{children:"Consoles"})," are stateful. A process you submit really enters the TCQ, holds or executes, and leaves a statistics record you can select."]}),p.jsxs("li",{children:[p.jsx("b",{children:"Panels"})," change a simulated system: users, groups, folder permissions, scheduled tasks. The check reads the resulting state."]}),p.jsx("li",{children:"Progress is saved in this browser only. There is no account and no server."})]})]}),p.jsxs("section",{className:"panel",children:[p.jsx("h3",{children:"What is real and what is not"}),p.jsxs("ul",{children:[p.jsx("li",{children:"Statement syntax, parameters, condition codes (CC=0000/0004/0008), TCQ status codes (EX, HC, HE, HI, HO, HS, WS) and command syntax follow IBM's Connect:Direct 6.5 documentation."}),p.jsx("li",{children:"BPML structure, service and participant names follow IBM's Sterling B2B Integrator documentation."}),p.jsx("li",{children:"Folder permissions, FTP reply codes and scheduling behaviour follow Progress MOVEit documentation."}),p.jsx("li",{children:"Control-M job definitions use the Automation API JSON of the current documentation, and the console takes the ctmpsm parameters, states and actions from the ctmpsm utility reference. The file transfer job type is Job:FileTransfer, documented today as Control-M Managed File Transfer."}),p.jsx("li",{children:"Protocol and troubleshooting commands use the documented flags of OpenSSH ssh, ssh-keygen and sftp, OpenSSL s_client, x509 and verify, and curl, and the protocol behaviour follows RFC 959 (FTP), RFC 4217 (FTPS), RFC 4253 and 4252 (SSH) and RFC 4130 (AS2). Every flag in an exercise is one of those pages."}),p.jsx("li",{children:"Axway SecureTransport behaviour follows the 5.5 administrator guide: applications, subscriptions, transfer sites, transfer statuses, PGP key scope and the certificate rules. Transfer CFT follows the 3.10 documentation: CFTUTIL commands, catalog states D C H K T X and the DIAGI diagnostic codes."}),p.jsx("li",{children:"IBM and Progress message IDs are not reproduced; the simulator prints a plain description next to the real code. Screens, colours and wording are this lab's own, not the vendors'."})]}),p.jsx("div",{style:{marginTop:10},children:p.jsx("button",{className:"btn ghost small",onClick:()=>{confirm("Clear every passed exercise in this browser?")&&n()},children:"Reset progress"})})]})]}),p.jsxs("section",{className:"panel",style:{marginTop:16},children:[p.jsx("h3",{children:"What this lab leaves out, on purpose"}),p.jsxs("ul",{children:[p.jsxs("li",{children:[p.jsx("b",{children:"Vendor message IDs."})," You see the real condition codes (CC=0000/0004/0008), status codes and FTP reply codes. The IBM and Progress message text next to them is described, not reproduced."]}),p.jsxs("li",{children:[p.jsx("b",{children:"The GPM canvas."})," The Graphical Process Modeler is explained in the Sterling course, and the exercises are the BPML it generates. You will not practise dragging icons here."]}),p.jsxs("li",{children:[p.jsx("b",{children:"MOVEit screens."})," The Automation and Transfer exercises use the settings and behaviours (wildcard, window, after-transfer action, next action, permission behaviour) rather than a copy of the product's UI."]}),p.jsxs("li",{children:[p.jsx("b",{children:"z/OS process statements."})," Connect:Direct here is the UNIX and Windows form. The z/OS differences that bite in practice, DISP lists and the parenthesis-form SYSOPTS, are taught as traps, not as a full z/OS track."]}),p.jsxs("li",{children:[p.jsx("b",{children:"Certification questions."})," There are no multiple-choice quizzes. Every exercise is something you do, and it is checked against what the product would accept."]}),p.jsx("li",{children:[p.jsx("b",{children:"Control-M screens."})," The Control-M exercises use the Automation API job JSON and the ctmpsm command line, not the Control-M Web interface. A GUI-only habit, such as where a button sits, is not practised here."]}),p.jsx("li",{children:[p.jsx("b",{children:"The exact STATE string ctmpsm prints for a job a user has held."})," The documented STATE list has no held value, so this lab shows Held and says so. Everything else in that column is the documented value."]}),p.jsx("li",{children:[p.jsx("b",{children:"Axway SecureTransport screens and its REST API."})," The SecureTransport exercises are decisions about documented objects: application types, key scope, transfer statuses, route steps. There is no simulated SecureTransport console, because the product is administered through a web interface."]}),p.jsx("li",{children:[p.jsx("b",{children:"Axway Gateway and Sentinel."})," Both are named in the Axway course so you recognise them. Neither is practised: Gateway is a different product from SecureTransport, and Sentinel is monitoring."]})]})]}),p.jsxs("p",{className:"footnote",children:["Documentation used to build the exercises:"," ",p.jsx("a",{href:"https://public.dhe.ibm.com/software/commerce/doc/mft/cdcommon/CDProcessesLanguageRefGuide.pdf",target:"_blank",rel:"noreferrer",children:"Connect:Direct Process Language Reference Guide"}),","," ",p.jsx("a",{href:"https://public.dhe.ibm.com/software/commerce/doc/mft/cdunix/41/CDU_UserGuide.pdf",target:"_blank",rel:"noreferrer",children:"Connect:Direct for UNIX User Guide"}),","," ",p.jsx("a",{href:"https://public.dhe.ibm.com/software/commerce/doc/sb2bi/v5r2/SI52_BPML_book.pdf",target:"_blank",rel:"noreferrer",children:"Sterling B2B Integrator: BPML"}),","," ",p.jsx("a",{href:"https://public.dhe.ibm.com/software/commerce/doc/sb2bi/v5r2/SI52_Svcs_Adpts_M_Z_Book.pdf",target:"_blank",rel:"noreferrer",children:"Services and Adapters (M to Z)"}),","," ",p.jsx("a",{href:"https://docs.progress.com/bundle/moveit-transfer-regularuser-help/page/Folder-Access-Settings.html",target:"_blank",rel:"noreferrer",children:"MOVEit folder access"}),","," ",p.jsx("a",{href:"https://www.progress.com/moveit-automation/documentation/tasks/task-elements/task-schedule/how-schedules-work",target:"_blank",rel:"noreferrer",children:"MOVEit Automation scheduling"})," ",p.jsx("a",{href:"https://documents.bmc.com/supportu/controlm-saas/en-US/Documentation/API_CodeRef_JobProperties.htm",target:"_blank",rel:"noreferrer",children:"Control-M Automation API job properties"})," ",p.jsx("a",{href:"https://documents.bmc.com/supportu/9.0.27/en-US/Documentation/Utilities/ctmpsm.htm",target:"_blank",rel:"noreferrer",children:"ctmpsm utility"})," ",p.jsx("a",{href:"https://www.bmc.com/landing/control-m-managed-file-transfer.html",target:"_blank",rel:"noreferrer",children:"Control-M Managed File Transfer"})," ",p.jsx("a",{href:"https://docs.axway.com/bundle/SecureTransport_55_AdministratorGuide_allOS_en_HTML5/page/Content/AdministratorsGuide/overview/overview.htm",target:"_blank",rel:"noreferrer",children:"SecureTransport 5.5 administrator guide"})," ",p.jsx("a",{href:"https://docs.axway.com/bundle/TransferCFT_310_UsersGuide_allOS_en_HTML5/page/Content/CFTUTIL/about_CFTUTIL.htm",target:"_blank",rel:"noreferrer",children:"Transfer CFT 3.10 CFTUTIL"})," ",p.jsx("a",{href:"https://docs.axway.com/bundle/TransferCFT_310_UsersGuide_allOS_en_HTML5/page/Content/Troubleshooting/Messages_and_Codes/diagi_diagnostic_codes.htm",target:"_blank",rel:"noreferrer",children:"Transfer CFT DIAGI codes"}),"."]})]})}yo.createRoot(document.getElementById("root")).render(p.jsx(dc.StrictMode,{children:p.jsx(pm,{})}));</script>
     <style rel="stylesheet" crossorigin>:root{--paper: #f7f6f2;--card: #ffffff;--ink: #16181d;--muted: #5f6570;--line: #e2e0d8;--line-strong: #c9c6bb;--code-bg: #14161a;--code-ink: #dfe7f2;--term-bg: #0c0e11;--term-ink: #cdd6df;--ok: #0f7a4d;--ok-bg: #e7f5ee;--bad: #b42318;--bad-bg: #fdeceb;--warn: #8a5a00;--warn-bg: #fdf4e3;--accent: #1f6feb;--mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;--sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}*{box-sizing:border-box}html,body{overflow-x:hidden}html,body,#root{height:100%}body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.55;-webkit-font-smoothing:antialiased}button{font:inherit;cursor:pointer}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}code,pre,textarea,input,select{font-family:var(--mono)}h1,h2,h3,h4{margin:0;line-height:1.25;letter-spacing:-.01em}.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:10px 20px;background:#ffffffeb;backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}.brand{display:flex;align-items:baseline;gap:8px;font-family:var(--mono);font-weight:700;letter-spacing:.02em}.brand .dot{width:9px;height:9px;border-radius:2px;background:var(--ink);display:inline-block}.brand small{font-weight:400;color:var(--muted);letter-spacing:.04em;font-size:11px;text-transform:uppercase}.topbar .spacer{flex:1}.topbar .crumb{color:var(--muted);font-size:13px}.wrap{max-width:1180px;margin:0 auto;padding:24px 20px 80px}.hero{padding:26px 0 10px}.hero h1{font-size:clamp(26px,3.4vw,40px);font-weight:700;letter-spacing:-.02em;text-wrap:balance}.hero p{color:var(--muted);max-width:760px;margin:12px 0 0;font-size:16px}.hero .stats{display:flex;gap:22px;margin-top:18px;flex-wrap:wrap}.hero .stat{font-family:var(--mono);font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}.hero .stat b{display:block;font-size:20px;color:var(--ink);letter-spacing:0}.course-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:26px}.course-card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:12px;transition:border-color .15s,transform .15s,box-shadow .15s;text-align:left;color:inherit}.course-card:hover{border-color:var(--line-strong);transform:translateY(-2px);box-shadow:0 8px 22px #14161a0f}.course-card .tag{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}.course-card h2{font-size:19px}.course-card p{margin:0;color:var(--muted);font-size:14px}.course-card .meter{height:6px;background:#eeece5;border-radius:99px;overflow:hidden}.course-card .meter i{display:block;height:100%;background:var(--accent);border-radius:99px}.course-card .row{display:flex;align-items:center;justify-content:space-between;font-family:var(--mono);font-size:12px;color:var(--muted)}.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}.panel h3{font-size:15px;margin-bottom:8px}.panel p,.panel li{color:var(--muted);font-size:14px}.panel ul{margin:8px 0 0;padding-left:18px}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:18px}.course-head{display:flex;align-items:flex-start;gap:18px;flex-wrap:wrap;margin-bottom:18px}.course-head h1{font-size:26px}.course-head p{color:var(--muted);margin:6px 0 0;max-width:720px}.course-head .right{margin-left:auto;display:flex;gap:8px;align-items:center}.layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:22px;align-items:start}.layout>*{min-width:0}.chapter,.task,.lesson{min-width:0}.rail{position:sticky;top:62px;display:flex;flex-direction:column;gap:4px}.rail .item{display:flex;gap:10px;align-items:flex-start;text-align:left;background:none;border:1px solid transparent;border-radius:8px;padding:9px 10px;color:var(--ink)}.rail .item:hover:not(:disabled){background:#fff;border-color:var(--line)}.rail .item.active{background:#fff;border-color:var(--line-strong)}.rail .item:disabled{color:#a2a6ad;cursor:not-allowed}.rail .num{font-family:var(--mono);font-size:11px;color:var(--muted);padding-top:2px;min-width:18px}.rail .t{font-size:13.5px;line-height:1.35}.rail .done{color:var(--ok)}.chapter h1{font-size:24px;margin-bottom:6px}.chapter .lede{color:var(--muted);margin:0 0 18px}.lesson{margin-bottom:18px}.lesson h3{font-size:16px;margin-bottom:6px}.lesson p{margin:0 0 10px;overflow-wrap:anywhere}.lesson ul{margin:0 0 10px;padding-left:20px}.lesson li{margin-bottom:4px}pre.code{max-width:100%;background:var(--code-bg);color:var(--code-ink);border-radius:10px;padding:14px 16px;overflow-x:auto;font-size:12.5px;line-height:1.6;margin:0 0 12px;border:1px solid #22262c}.callout{border-left:3px solid var(--warn);background:var(--warn-bg);color:#4a3200;padding:10px 12px;border-radius:0 8px 8px 0;font-size:13.5px;margin:0 0 12px}.sources{font-size:12.5px;color:var(--muted);margin-top:10px}.sources b{color:var(--ink)}.task{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:18px}.task.passed{border-color:#b9e2cd;box-shadow:0 0 0 3px var(--ok-bg)}.task-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}.task-head h3{font-size:15.5px}.chip{font-family:var(--mono);font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;padding:3px 7px;border-radius:5px;background:#f0eee7;color:var(--muted);border:1px solid var(--line)}.chip.ok{background:var(--ok-bg);color:var(--ok);border-color:#bfe3d1}.chip.kind{background:#eef2fb;color:#24488f;border-color:#d5dff5}.task .brief{margin:0 0 10px}.task .note{font-size:13px;color:var(--muted);margin:-4px 0 10px}.editor{position:relative}textarea.editor-input{width:100%;min-height:240px;resize:vertical;background:var(--code-bg);color:var(--code-ink);border:1px solid #22262c;border-radius:10px;padding:12px 14px;font-size:12.5px;line-height:1.6;tab-size:2;white-space:pre;overflow-wrap:normal;overflow-x:auto}textarea.editor-input:focus{outline:2px solid #3b6fd4;outline-offset:1px}.term{background:var(--term-bg);border:1px solid #1b2027;border-radius:10px;overflow:hidden}.term-head{display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid #1b2027;color:#7d8894;font-family:var(--mono);font-size:11px;letter-spacing:.04em}.term-head .light{width:8px;height:8px;border-radius:50%;background:#2b3138}.term-body{padding:10px 12px;max-height:320px;overflow:auto;overflow-x:auto;font-family:var(--mono);font-size:12.5px;line-height:1.5;color:var(--term-ink);white-space:pre-wrap}.term-body .in{color:#8ec07c}.term-body .err{color:#ff9c8a}.term-line{display:block}.term-input{display:flex;gap:8px;align-items:center;padding:8px 12px;border-top:1px solid #1b2027}.term-input span{color:#8ec07c;font-family:var(--mono);font-size:12.5px}.term-input input{flex:1;background:transparent;border:0;color:#eef4ea;font-size:12.5px;outline:none}.panel-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}.field{display:flex;flex-direction:column;gap:5px;min-width:0}.field label{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-family:var(--mono)}.field .help{font-size:12px;color:var(--muted)}.field input[type=text],.field select{width:100%;min-width:0;max-width:100%;border:1px solid var(--line-strong);border-radius:8px;padding:8px 10px;font-size:13px;background:#fff;color:var(--ink)}.field .multi{display:flex;flex-wrap:wrap;gap:6px}.field .multi label{display:inline-flex;align-items:center;gap:6px;font-family:var(--sans);text-transform:none;letter-spacing:0;font-size:13px;color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:5px 8px;background:#fff;cursor:pointer}.field .multi input{accent-color:var(--accent)}.actions{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}.btn{border:1px solid var(--ink);background:var(--ink);color:#fff;border-radius:8px;padding:8px 14px;font-size:13.5px;font-weight:400}.btn:hover{background:#2a2e36}.btn.ghost{background:#fff;color:var(--ink);border-color:var(--line-strong)}.btn.ghost:hover{background:#f4f2ec}.btn:disabled{opacity:.45;cursor:not-allowed}.btn.small{padding:5px 10px;font-size:12.5px}.result{margin-top:12px;border-radius:10px;padding:11px 13px;font-size:13.5px}.result.ok{background:var(--ok-bg);border:1px solid #bfe3d1;color:#0b5136}.result.bad{background:var(--bad-bg);border:1px solid #f3c9c4;color:#7a1c14}.result h4{font-size:13px;margin-bottom:6px;text-transform:uppercase;letter-spacing:.06em;font-family:var(--mono)}.result ul{margin:6px 0 0;padding-left:18px}.result li{margin-bottom:5px}.result pre{background:#0000000f;padding:9px 11px;border-radius:7px;overflow-x:auto;font-size:12px;margin:8px 0 0}.hintbox{margin-top:10px;font-size:13.5px;color:#3c4250;background:#f4f2ec;border:1px solid var(--line);border-radius:8px;padding:10px 12px}.progress-line{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:12px;color:var(--muted)}.progress-line .meter{width:140px;height:6px;background:#e9e6de;border-radius:99px;overflow:hidden}.progress-line .meter i{display:block;height:100%;background:var(--ok)}.footnote{color:var(--muted);font-size:12.5px;margin-top:26px}.footnote a{color:var(--muted);text-decoration:underline}@media (max-width: 640px){.topbar{min-height:46px}.brand{white-space:nowrap;font-size:13px}.topbar .brand small{display:none}.topbar .crumb{font-size:12px;white-space:nowrap}}@media (max-width: 900px){.course-grid,.grid2,.layout{grid-template-columns:1fr}.rail{position:static;flex-direction:row;overflow-x:auto;padding-bottom:6px;gap:6px}.rail .item{min-width:190px;border:1px solid var(--line);background:#fff}.panel-form{grid-template-columns:1fr}.wrap{padding:16px 14px 60px}.hero h1{font-size:26px}.topbar{padding:9px 14px}textarea.editor-input{min-height:200px;font-size:12px}.course-head .right{margin-left:0}}.player-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px}.player-title{display:flex;flex-direction:column;gap:2px;min-width:0}.player-title .crumb{font-size:13px;color:var(--ink);font-weight:700}.player-title .dim{color:var(--muted);font-weight:400;font-size:12.5px}.segments{display:flex;gap:4px;margin-bottom:18px}.seg{flex:1;height:4px;border-radius:99px;background:#e6e3da}.seg.done{background:var(--ok)}.seg.current{background:var(--ink)}.screen{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px;min-height:260px}.screen h2{font-size:clamp(20px,2.4vw,26px);margin:8px 0 12px;letter-spacing:-.01em}.teach p{font-size:16.5px;line-height:1.6;margin:0 0 14px;max-width:68ch}.teach ul{margin:0 0 14px;padding-left:20px}.teach li{margin-bottom:6px;font-size:15.5px}.teach .code{font-size:13px}.quiz h2{font-size:clamp(18px,2.1vw,23px)}.options{display:flex;flex-direction:column;gap:8px;margin:14px 0}.option{text-align:left;background:#fff;border:1px solid var(--line-strong);border-radius:10px;padding:11px 14px;font-size:15px;color:var(--ink);line-height:1.4}.option:hover:not(:disabled){background:#f4f2ec}.option:disabled{cursor:default}.option.right{border-color:var(--ok);background:var(--ok-bg)}.option.wrong{border-color:var(--bad);background:var(--bad-bg)}.blank-line{font-size:16.5px;line-height:2.2}.blank-input{border:0;border-bottom:2px solid var(--ink);background:transparent;font-size:16px;padding:2px 6px;min-width:160px;margin:0 6px;outline:none}.blank-input:focus{border-bottom-color:var(--accent)}.order-target{border:1px dashed var(--line-strong);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px;margin:10px 0;min-height:52px}.quiz .result .answer{margin-top:6px;font-size:13px}.player-actions{display:flex;align-items:center;gap:12px;margin-top:16px}.player-actions .btn:last-child{margin-left:auto}.rail-horizontal{display:flex;gap:8px;overflow-x:auto;margin-top:22px;padding-bottom:6px;position:static;flex-direction:row}.node{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:99px;padding:7px 12px 7px 8px;white-space:nowrap}.node:disabled{opacity:.5;cursor:not-allowed}.node.active{border-color:var(--ink)}.node .dot{width:22px;height:22px;border-radius:50%;background:#f0eee7;display:grid;place-items:center;font-size:11px;font-family:var(--mono)}.node.complete .dot{background:var(--ok);color:#fff}.node .lbl{font-size:12.5px;color:var(--muted)}.node.active .lbl{color:var(--ink)}.done-card{text-align:left}.done-card h2{margin-top:0}.done-card p{color:var(--muted);max-width:68ch}@media (max-width: 640px){.screen{padding:16px;border-radius:12px}.teach p{font-size:15.5px}.player-head .progress-line{width:100%}}@media (max-width: 560px){.result pre{white-space:pre-wrap;overflow-wrap:anywhere}.term-body{max-height:260px;font-size:12px}.term-input{flex-wrap:wrap;row-gap:8px;scroll-margin-bottom:96px}.term-input span{font-size:12px}.term-input input{flex:1 1 calc(100% - 22px);min-width:0;font-size:12px}.term-input .term-send{margin-left:auto}}</style>
   </head>
   <body>
